@@ -41,7 +41,7 @@ if aiProvider == "nvidia" {
     model = "qwen/qwen3.5-122b-a10b"
 } else {
     apiKey = os.Getenv("ANTHROPIC_API_KEY")
-    model = "claude-sonnet-4-5"
+    model = "claude-sonnet-5-5"
 }
 ```
 

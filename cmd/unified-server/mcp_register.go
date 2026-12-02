@@ -719,7 +719,7 @@ func RegisterMCP() {
 	apiKey := os.Getenv("ANTHROPIC_API_KEY")
 	model := os.Getenv("CLAUDE_MODEL")
 	if model == "" {
-		model = "claude-sonnet-4-5"
+		model = "claude-sonnet-5-5"
 	}
 	mcpURL := fmt.Sprintf("http://localhost:%s/mcp-http", mcpPort)
 
