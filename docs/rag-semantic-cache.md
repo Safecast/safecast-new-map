@@ -68,7 +68,7 @@ with a semantic cache layer built entirely in Go — no external embedding API r
 │  STEP 4 — AGENTIC LOOP (Claude + MCP tools)                                 │
 │                                                                             │
 │  ┌──────────────────────────────────────────────────────────────────────┐  │
-│  │  Call Claude API (claude-sonnet-4-5) with enriched system prompt     │  │
+│  │  Call Claude API (claude-sonnet-5-5) with enriched system prompt     │  │
 │  │       │                                                              │  │
 │  │       ├─ Claude calls MCP tools (port 3333):                        │  │
 │  │       │   query_radiation, sensor_current, get_track, search_area…  │  │
