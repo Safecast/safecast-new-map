@@ -682,6 +682,8 @@ func RegisterMCP() {
 			mcpServer.AddTool(topUploadersToolDef, instrumentMCP("top_uploaders", handleTopUploaders))
 		case mcpserver.ToolSearchTracksByLocation:
 			mcpServer.AddTool(searchTracksLocationToolDef, instrumentMCP("search_tracks_by_location", handleSearchTracksByLocation))
+		case mcpserver.ToolTopTracksByDose:
+			mcpServer.AddTool(topTracksToolDef, instrumentMCP("top_tracks_by_dose", handleTopTracksByDose))
 		}
 	})
 

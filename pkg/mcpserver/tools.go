@@ -22,6 +22,7 @@ const (
 	ToolQueryExtremeReadings   ToolKey = "query_extreme_readings"
 	ToolTopUploaders           ToolKey = "top_uploaders"
 	ToolSearchTracksByLocation ToolKey = "search_tracks_by_location"
+	ToolTopTracksByDose        ToolKey = "top_tracks_by_dose"
 )
 
 var defaultToolOrder = []ToolKey{
@@ -43,6 +44,7 @@ var defaultToolOrder = []ToolKey{
 	ToolQueryExtremeReadings,
 	ToolTopUploaders,
 	ToolSearchTracksByLocation,
+	ToolTopTracksByDose,
 }
 
 // RegisterTools iterates the canonical MCP tool set in stable order.
