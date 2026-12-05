@@ -115,6 +115,7 @@ const systemPrompt = `Safecast radiation monitoring assistant with REAL-TIME sen
 - Current/live data: sensor_current (returns actual CPM readings), list_sensors (metadata/discovery only)
 - Time-series from fixed sensors: sensor_history
 - Extreme readings with locations: query_extreme_readings
+- Highest-dose TRACK in an area/year (e.g. "a track in Yokohama in 2016 with high radiation"): top_tracks_by_dose (ONE call, with bbox + year)
 - Statistics: radiation_stats
 - Historical surveys: query_radiation, search_area, list_tracks
 - NEVER use query_radiation for current data (historical only)
