@@ -65,7 +65,7 @@ func handleTopUploaders(ctx context.Context, req mcp.CallToolRequest) (*mcp.Call
 					array_agg(DISTINCT COALESCE(usr.username, u.username, 'Unknown') ORDER BY COALESCE(usr.username, u.username, 'Unknown')) FILTER (WHERE COALESCE(usr.username, u.username) IS NOT NULL) AS users
 				FROM uploads u
 				LEFT JOIN users usr ON u.internal_user_id = usr.id::text
-				LEFT JOIN markers m ON u.track_id = m.track_id
+				LEFT JOIN markers m ON m.trackid = u.track_id
 				WHERE u.detector IS NOT NULL`
 
 		// Add year filter if specified
@@ -103,7 +103,7 @@ func handleTopUploaders(ctx context.Context, req mcp.CallToolRequest) (*mcp.Call
 					array_agg(DISTINCT u.detector ORDER BY u.detector) FILTER (WHERE u.detector IS NOT NULL) AS devices
 				FROM uploads u
 				LEFT JOIN users usr ON u.internal_user_id = usr.id::text
-				LEFT JOIN markers m ON u.track_id = m.track_id
+				LEFT JOIN markers m ON m.trackid = u.track_id
 				WHERE 1=1`
 
 		// Add year filter if specified
