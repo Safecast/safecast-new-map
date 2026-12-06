@@ -1637,6 +1637,30 @@ body, html {
           margin-top: 4px;
         }
 
+        .savednipro-link {
+          display: block;
+          margin-top: 8px;
+          padding: 7px 10px;
+          border-radius: 6px;
+          font-weight: 700;
+          text-align: center;
+          text-decoration: none;
+          background: #1e8e3e;
+          color: #ffffff !important;
+          border: 1px solid #14692c;
+        }
+        .savednipro-link:hover { background: #14692c; }
+        :root[data-theme='dark'] .savednipro-link {
+          background: #ffd400; color: #1a1a1a !important; border-color: #ffea70;
+        }
+        :root[data-theme='dark'] .savednipro-link:hover { background: #ffe44d; }
+        @media (prefers-color-scheme: dark) {
+          :root:not([data-theme='light']) .savednipro-link {
+            background: #ffd400; color: #1a1a1a !important; border-color: #ffea70;
+          }
+          :root:not([data-theme='light']) .savednipro-link:hover { background: #ffe44d; }
+        }
+
 
 
         .live-extra-list {
@@ -5365,6 +5389,9 @@ function createDateRangeSlider(){
     if (deviceMeta) metaBits.push(deviceMeta);
     if (extrasBlock) metaBits.push(extrasBlock);
     if (chartLink) metaBits.push(chartLink);
+    if (String(marker.country || '').toUpperCase() === 'UA') {
+      metaBits.push('<a class="savednipro-link" href="https://www.saveecobot.com/en/platform/savednipro-and-safecast" target="_blank" rel="noopener">SaveDnipro &amp; Safecast \u2192</a>');
+    }
     const metaHtmlBlock = metaBits.length ? `<div class="live-popup-meta">${metaBits.join('')}</div>` : '';
 
     const statusHtml = (typeof currentColoring !== 'undefined' && currentColoring === 'chicha')
