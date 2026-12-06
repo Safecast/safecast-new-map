@@ -1637,6 +1637,16 @@ body, html {
           margin-top: 4px;
         }
 
+        .savedtrack-btn {
+          display: block;
+          margin-top: 8px;
+          padding: 6px 10px;
+          border-radius: 6px;
+          font-weight: 700;
+          text-align: center;
+          text-decoration: none;
+          border: 1px solid currentColor;
+        }
         .savednipro-link {
           display: block;
           margin-top: 8px;
@@ -5450,28 +5460,40 @@ function createDateRangeSlider(){
     const primaryUnit = getPrimaryUnitLabel();
     const secondaryUnit = getSecondaryUnitLabel();
 
+    const doseColor = getGradientColor(marker.doseRate);
+    const statusTextColor = isDarkColor(doseColor) ? '#ffffff' : '#000000';
     const statusHtml = (typeof currentColoring !== 'undefined' && currentColoring === 'chicha')
-      ? ` (<a href="#" class="risk-link">${translate(doseCategory(marker.doseRate))}</a>)`
+      ? `<div class="live-popup-dose-status" style="background:${doseColor};color:${statusTextColor};">
+           <a href="#" class="risk-link" style="color:${statusTextColor};">${escapeHtml(translate(doseCategory(marker.doseRate)))}</a>
+         </div>`
       : '';
 
     const dateText = marker.date ? new Date(marker.date * 1000).toLocaleString(undefined, { year:'numeric', month:'short', day:'numeric', hour:'2-digit', minute:'2-digit' }) : '';
-    const dateHtml = dateText ? `<div><strong>Date:</strong> ${dateText}</div>` : '';
+    const metaBits = [];
+    if (dateText) metaBits.push(`<div><strong>Date:</strong> ${escapeHtml(dateText)}</div>`);
+    metaBits.push(`<div><strong>${translate('speed')}:</strong> ${speedText}</div>`);
+    const trackInfo = getTrackInfoHtml(marker.trackID);
+    if (trackInfo) metaBits.push(trackInfo);
 
     return `
-      <div class="custom-tooltip">
-        <div><strong>${translate('radiation_dose')}:</strong><br>
-          ${primaryValue} ${primaryUnit} (${secondaryValue} ${secondaryUnit})
+      <div class="custom-tooltip live-tooltip">
+        <div class="live-tooltip-header">
+          <img src="/static/images/safecast-logo-squared.png" alt="Safecast" class="live-tooltip-logo">
+          <div class="live-tooltip-title">${translate('radiation_dose')}</div>
+        </div>
+        <div class="live-popup-dose">
+          <div class="live-popup-dose-primary" style="color:${doseColor};">
+            ${primaryValue}<span class="live-popup-dose-unit">${primaryUnit}</span>
+          </div>
+          <div class="live-popup-dose-secondary" style="color:${doseColor};">
+            ${secondaryValue} ${secondaryUnit}
+          </div>
           ${statusHtml}
         </div>
-        <div><strong>${translate('speed')}:</strong> ${speedText}</div>
-        ${dateHtml}
-        ${getTrackInfoHtml(marker.trackID)}
-        <div style="margin-top:4px">
-          <!-- clicking the link switches to track mode -->
-          <a href="#" class="track-link" data-track="${marker.trackID}" style="font-weight:bold;">
-            ${translate('track_id')}: ${marker.trackID}
-          </a>
-        </div>
+        <div class="live-popup-meta">${metaBits.join('')}</div>
+        <a href="#" class="track-link savedtrack-btn" data-track="${marker.trackID}">
+          ${translate('track_id')}: ${marker.trackID} \u2192
+        </a>
         ${spectrumSection}
       </div>`;
   }
@@ -5499,8 +5521,8 @@ function getTrackInfoHtml(trackID) {
   const esc = (v) => escapeHtml(String(v));
   const det = info.detector || '';
   const bad = det && (info.device_type ? info.device_type === 'unsupported' : !isSafecastDevice(det, info.username));
-  let h = '<div style="margin-top:4px;padding:4px 6px;border-radius:4px;font-size:0.9em;' +
-    (bad ? 'border-left:3px solid #9e9e9e;background:rgba(128,128,128,0.15);' : 'color:var(--text-muted, #999);') + '">';
+  let h = '<div style="display:grid;gap:4px;padding:2px 0;' +
+    (bad ? 'padding-left:6px;border-left:3px solid #9e9e9e;background:rgba(128,128,128,0.15);' : '') + '">';
   h += '<div><strong>Device:</strong> ' + (det ? esc(det) : 'Unknown') + '</div>';
   if (info.username) h += '<div>By: ' + esc(info.username) + '</div>';
   if (info.simplemapUser) h += '<div>Uploaded to Simplemap by: ' + esc(info.simplemapUser) + '</div>';
