@@ -5388,7 +5388,6 @@ function createDateRangeSlider(){
     if (marker.country) attrs.push(`data-country="${escapeHtml(marker.country)}"`);
     if (typeof marker.lat === 'number') attrs.push(`data-lat="${marker.lat}"`);
     if (typeof marker.lon === 'number') attrs.push(`data-lon="${marker.lon}"`);
-    const chartLink = deviceID ? `<div><a href="#" class="live-chart-link live-popup-small-link" ${attrs.join(' ')}>${translate('live_marker_chart_link')}</a></div>` : '';
 
     const metaBits = [];
     metaBits.push(`<div><strong>${translate('live_marker_last_seen')}:</strong> ${escapeHtml(lastSeen)}</div>`);
@@ -5398,7 +5397,6 @@ function createDateRangeSlider(){
     const deviceMeta = buildDeviceMeta(marker);
     if (deviceMeta) metaBits.push(deviceMeta);
     if (extrasBlock) metaBits.push(extrasBlock);
-    if (chartLink) metaBits.push(chartLink);
     if (String(marker.country || '').toUpperCase() === 'UA') {
       metaBits.push('<a class="savednipro-link" href="https://www.saveecobot.com/en/platform/savednipro-and-safecast" target="_blank" rel="noopener">SaveDnipro &amp; Safecast \u2192</a>');
     }
@@ -6026,6 +6024,13 @@ function createMarkerFromData(m, zoom) {
           el._holdBound = true;
           el.addEventListener('mouseenter', () => clearTimeout(closeTimer));
           el.addEventListener('mouseleave', scheduleClose);
+          // Clicking anywhere on the tooltip (except the SaveDnipro button) opens details + graph
+          el.style.cursor = 'pointer';
+          el.addEventListener('click', (ev) => {
+            if (ev.target.closest('.savednipro-link, .risk-link')) return;
+            ev.preventDefault();
+            self.fire('click');
+          });
         });
         this.openTooltip();
       }
