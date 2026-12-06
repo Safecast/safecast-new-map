@@ -5991,6 +5991,21 @@ function createMarkerFromData(m, zoom) {
           offset:[0,-8],
           interactive:true
         });
+        // Keep tooltip open while the cursor moves onto it (so links are clickable)
+        this.off('mouseout', this.closeTooltip, this);
+        let closeTimer = null;
+        const self = this;
+        const scheduleClose = () => { clearTimeout(closeTimer); closeTimer = setTimeout(() => self.closeTooltip(), 400); };
+        this.on('mouseout', scheduleClose);
+        this.on('mouseover', () => clearTimeout(closeTimer));
+        this.on('tooltipopen', (e) => {
+          const el = e.tooltip.getElement();
+          if (!el || el._holdBound) return;
+          el._holdBound = true;
+          el.addEventListener('mouseenter', () => clearTimeout(closeTimer));
+          el.addEventListener('mouseleave', scheduleClose);
+        });
+        this.openTooltip();
       }
     });
 
