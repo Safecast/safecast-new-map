@@ -22,9 +22,9 @@ import (
 // In QGIS: Layer → Add Layer → WFS / OGC API - Features, and use the landing
 // URL https://simplemap.safecast.org/ogc as the connection URL.
 //
-// v1 exposes one collection, "sensors" (live fixed-sensor network). The
-// historical bGeigie "measurements" collection is a planned v2 — add a case to
-// ogcCollections() and ogcItems() when its paged query lands.
+// Collections: "sensors" (live fixed-sensor network), plus the historical
+// "measurements" and "tracks" collections (see ogcapi_history.go), which also
+// accept datetime / track_id / user / detector / value filters.
 
 const (
 	ogcBase          = "/ogc"
@@ -145,6 +145,14 @@ func (h *RESTHandler) ogcAPIDoc(w http.ResponseWriter, r *http.Request) {
 							"name": "offset", "in": "query", "required": false,
 							"schema": map[string]any{"type": "integer", "minimum": 0, "default": 0},
 						},
+						ogcStringParam("datetime", "Instant or interval, e.g. 2024-01-01/2024-06-30 or ../2024-06-30 (measurements, tracks)"),
+						ogcStringParam("track_id", "Comma-separated track IDs (measurements, tracks)"),
+						ogcStringParam("user", "Uploader username, substring match (measurements, tracks)"),
+						ogcStringParam("detector", "Detector name, substring match (measurements, tracks)"),
+						ogcStringParam("min_value", "Minimum dose rate in µSv/h (tracks: max dose of track)"),
+						ogcStringParam("max_value", "Maximum dose rate in µSv/h (tracks: max dose of track)"),
+						ogcStringParam("after", "Paging cursor: return measurements with id greater than this (measurements)"),
+						ogcStringParam("geometry", "line (default) or bbox (tracks)"),
 					},
 					"responses": map[string]any{
 						"200": map[string]any{"description": "GeoJSON FeatureCollection"},
@@ -168,10 +176,14 @@ func (h *RESTHandler) ogcConformance(w http.ResponseWriter, r *http.Request) {
 // ogcCollectionMeta builds the metadata object for a single collection.
 func ogcCollectionMeta(base, id string) map[string]any {
 	titles := map[string]string{
-		ogcSensorsCollID: "Safecast fixed sensors (live)",
+		ogcSensorsCollID:      "Safecast fixed sensors (live)",
+		ogcMeasurementsCollID: "Safecast measurements (historical)",
+		ogcTracksCollID:       "Safecast tracks",
 	}
 	descs := map[string]string{
-		ogcSensorsCollID: "Most recent reading from each fixed real-time sensor (bGeigieZen, Pointcast, Solarcast, nGeigie, Notehub, …).",
+		ogcSensorsCollID:      "Most recent reading from each fixed real-time sensor (bGeigieZen, Pointcast, Solarcast, nGeigie, Notehub, …).",
+		ogcMeasurementsCollID: "Individual radiation readings (µSv/h) from uploaded bGeigie / mobile tracks. Filter with bbox, datetime, track_id, user, detector, min_value, max_value.",
+		ogcTracksCollID:       "One feature per uploaded track with dose statistics. Filter with bbox, datetime, track_id, user, detector, min_value, max_value; geometry=line|bbox.",
 	}
 	return map[string]any{
 		"id":          id,
@@ -193,7 +205,7 @@ func ogcCollectionMeta(base, id string) map[string]any {
 }
 
 func ogcKnownCollection(id string) bool {
-	return id == ogcSensorsCollID
+	return id == ogcSensorsCollID || id == ogcMeasurementsCollID || id == ogcTracksCollID
 }
 
 func (h *RESTHandler) ogcCollections(w http.ResponseWriter, r *http.Request) {
@@ -204,6 +216,8 @@ func (h *RESTHandler) ogcCollections(w http.ResponseWriter, r *http.Request) {
 		},
 		"collections": []map[string]any{
 			ogcCollectionMeta(base, ogcSensorsCollID),
+			ogcCollectionMeta(base, ogcMeasurementsCollID),
+			ogcCollectionMeta(base, ogcTracksCollID),
 		},
 	})
 }
@@ -231,6 +245,7 @@ func (h *RESTHandler) ogcItems(w http.ResponseWriter, r *http.Request, id string
 
 	// bbox=minLon,minLat,maxLon,maxLat (CRS84 / lon,lat order — OGC standard).
 	minLon, minLat, maxLon, maxLat := -180.0, -90.0, 180.0, 90.0
+	hasBBox := q.Get("bbox") != ""
 	if bs := q.Get("bbox"); bs != "" {
 		parts := strings.Split(bs, ",")
 		if len(parts) != 4 {
@@ -276,6 +291,11 @@ func (h *RESTHandler) ogcItems(w http.ResponseWriter, r *http.Request, id string
 			return
 		}
 		offset = v
+	}
+
+	if id == ogcMeasurementsCollID || id == ogcTracksCollID {
+		h.ogcHistoryItems(w, r, id, hasBBox, minLon, minLat, maxLon, maxLat, limit, offset)
+		return
 	}
 
 	features, matched, err := ogcSensorFeatures(r.Context(), minLat, maxLat, minLon, maxLon, limit, offset)
@@ -384,4 +404,11 @@ func ogcSensorFeatures(ctx context.Context, minLat, maxLat, minLon, maxLon float
 		})
 	}
 	return features, matched, nil
+}
+
+func ogcStringParam(name, desc string) map[string]any {
+	return map[string]any{
+		"name": name, "in": "query", "required": false, "description": desc,
+		"schema": map[string]any{"type": "string"},
+	}
 }
