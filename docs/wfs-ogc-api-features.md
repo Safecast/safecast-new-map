@@ -88,6 +88,13 @@ Each point carries the current `value` + `unit`.
 | `bbox` | world | `minLon,minLat,maxLon,maxLat` (CRS84 / lon,lat order) |
 | `limit` | 1000 | max 10000 |
 | `offset` | 0 | paging; responses include a `next` link while more rows remain |
+| `datetime` | — | `measurements`, `tracks`. Instant or interval: `2024-01-01`, `2024-01-01/2024-06-30`, `../2024-06-30` |
+| `track_id` | — | `measurements`, `tracks`. Comma-separated, max 200 |
+| `user` | — | `measurements`, `tracks`. Uploader username, partial, case-insensitive. Never matches e-mail |
+| `detector` | — | `measurements`, `tracks`. Partial, case-insensitive |
+| `min_value` / `max_value` | — | µSv/h. For `tracks` it applies to the track's max dose |
+| `after` | 0 | `measurements` only: keyset cursor (marker id) used in `next` links instead of `offset` |
+| `geometry` | `line` | `tracks` only: `line` (simplified path) or `bbox` (fast) |
 
 Item responses include `numberMatched`, `numberReturned`, and `links`
 (`self`, `collection`, and `next` when paged).
@@ -106,11 +113,32 @@ Solarcast, nGeigie, Notehub, …). Feature properties:
 Backed by the realtime measurements table (latest row per `device_id` within
 the bbox). Small dataset (~hundreds); served as a single page.
 
-### `measurements` (planned v2)
+### `measurements`
 
-Historical bGeigie drive data (the dataset behind the old te512 raster map,
-millions of points). Requires real bbox paging via `offset`/`next`; add a case
-to `ogcCollections()` / `ogcItems()` in `ogcapi.go` when the paged query lands.
+Individual readings from the `markers` table (bGeigie drives and other uploads), as points.
+Properties: `id`, `value` (µSv/h), `unit`, `cpm`, `captured_at`, `track_id`, `detector`,
+`device_id`, `altitude`, `speed`, `has_spectrum`, `uploader` (username only).
+
+Ordered by marker id and paged with an `after=<id>` cursor. `numberMatched` is
+omitted because an exact count over ~135M rows is too expensive. Narrow the request with
+`bbox` / `track_id` / `user`, otherwise QGIS will page through a lot of data.
+
+### `tracks`
+
+One feature per track, from the `track_statistics` materialized view.
+Properties: `track_id`, `uploader`, `filename`, `detector`, `start_time`, `end_time`,
+`marker_count`, `spectra_count`, `avg_value`, `max_value`, `unit`, `url`.
+`bbox` matches tracks whose extent overlaps it. Default `limit` 100, max 1000 (line
+geometry is built from the markers on each request).
+
+**The view must be refreshed periodically** (`cmd/tools/refresh_track_stats.sh`, e.g. hourly via cron).
+Tracks uploaded since the last refresh are missing from this collection.
+
+## QGIS plugin
+
+`qgis-plugin/safecast_simplemap/` is a QGIS 3.34+/4 plugin that wraps these collections in a
+search panel: filters for area/place, dates, user, detector, track IDs and dose; a track result
+table; and one-click layers with the Safecast colour scale. See `qgis-plugin/README.md`.
 
 ## Deployment note (nginx / CloudFront)
 
