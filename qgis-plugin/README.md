@@ -24,3 +24,11 @@ Supports QGIS 3.34+ and QGIS 4 (Qt6). Tested on QGIS 4.4.
 
 - The tracks list comes from the `track_statistics` materialized view, so tracks uploaded since its last refresh don't appear in track search yet. Their measurements still load through the measurements filters.
 - Downloads run in the background (cancel them from the task bar) and stop at **Max features**.
+
+## Source
+
+Developed in [Safecast/safecast-new-map](https://github.com/Safecast/safecast-new-map) under `qgis-plugin/`, next to the
+server endpoint it uses. It's mirrored to [Safecast/qgis-safecast-simplemap](https://github.com/Safecast/qgis-safecast-simplemap)
+for releases and the QGIS plugin repository. Sync from the map repo with:
+
+    git subtree push --prefix qgis-plugin qgis-plugin main
