@@ -29,6 +29,7 @@ Supports QGIS 3.34+ and QGIS 4 (Qt6). Tested on QGIS 4.4.
 
 Developed in [Safecast/safecast-new-map](https://github.com/Safecast/safecast-new-map) under `qgis-plugin/`, next to the
 server endpoint it uses. It's mirrored to [Safecast/qgis-safecast-simplemap](https://github.com/Safecast/qgis-safecast-simplemap)
-for releases and the QGIS plugin repository. Sync from the map repo with:
+(also on [Codeberg](https://codeberg.org/Safecast/qgis-safecast-simplemap)) for releases and the QGIS plugin
+repository. Sync both from the map repo with:
 
     git subtree push --prefix qgis-plugin qgis-plugin main
