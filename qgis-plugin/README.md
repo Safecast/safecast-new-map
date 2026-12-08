@@ -30,7 +30,7 @@ All Safecast data is released under [CC0](https://creativecommons.org/publicdoma
 
 ## Requirements
 
-- QGIS 3.34 or newer, including QGIS 4 (Qt6).
+- QGIS 3.28 or newer, including QGIS 4 (Qt6). Tested on QGIS 3.28 (Qt5) and 4.4 (Qt6).
 - An internet connection. No account or API key is needed.
 
 ## Installation
@@ -163,6 +163,8 @@ Developed in [Safecast/safecast-new-map](https://github.com/Safecast/safecast-ne
 repository. Sync both from the map repo with:
 
     git subtree push --prefix qgis-plugin qgis-plugin main
+
+Smoke test on QGIS 3 and 4 (headless, against the live server): see `tests/run_headless.py`.
 
 To build a release zip (with LICENSE included, as the QGIS repository requires): `./package.sh`.
 
