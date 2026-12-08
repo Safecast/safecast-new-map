@@ -23,7 +23,14 @@ import (
 //	user       uploader username (substring, case-insensitive). Never matches e-mail.
 //	detector   detector name (substring, case-insensitive)
 //	min_value, max_value   dose-rate bounds in µSv/h
-//	geometry   tracks only: "line" (default, simplified) or "bbox"
+//	max_speed  m/s; drop readings at/above it and split track lines where the
+//	           jump between consecutive points implies that speed. 55.56 m/s
+//	           (200 km/h) is the web map's airplane threshold.
+//
+// Points with a coordinate of exactly 0 are always dropped: these are GPS
+// glitches where the receiver lost one axis (e.g. lat=0, lon=140.02).
+//	geometry   tracks only: "line" (default; simplified MultiLineString, split at
+//	           >5 km recording gaps) or "bbox"
 //
 // Measurements page with an opaque keyset cursor (after=<marker id>) instead of
 // offset: offset paging over 134M rows gets slower every page.
@@ -34,6 +41,7 @@ const (
 	ogcTracksDefaultLimit = 100
 	ogcTracksMaxLimit     = 1000
 	ogcMaxTrackIDs        = 200
+	ogcGapMeters          = 5000 // split track lines at recording gaps longer than this
 )
 
 // ogcHistoryFilter holds the parsed filters shared by measurements and tracks.
@@ -45,6 +53,7 @@ type ogcHistoryFilter struct {
 	user                           string
 	detector                       string
 	minValue, maxValue             *float64
+	maxSpeed                       *float64 // m/s
 }
 
 // parseOGCDatetimeBound parses one side of an OGC datetime value. ".." or ""
@@ -135,11 +144,17 @@ func parseOGCHistoryFilter(q url.Values, hasBBox bool, minLon, minLat, maxLon, m
 	if f.maxValue, err = parseOptFloat(q, "max_value"); err != nil {
 		return f, err
 	}
+	if f.maxSpeed, err = parseOptFloat(q, "max_speed"); err != nil {
+		return f, err
+	}
+	if f.maxSpeed != nil && *f.maxSpeed <= 0 {
+		return f, fmt.Errorf("max_speed must be positive")
+	}
 	return f, nil
 }
 
 // passthroughParams lists the filter params copied into "next" links.
-var ogcPassthroughParams = []string{"bbox", "datetime", "track_id", "user", "detector", "min_value", "max_value", "geometry"}
+var ogcPassthroughParams = []string{"bbox", "datetime", "track_id", "user", "detector", "min_value", "max_value", "max_speed", "geometry"}
 
 func ogcNextLink(base, id string, q url.Values, set map[string]string) string {
 	v := url.Values{}
@@ -175,7 +190,7 @@ func userTrackSubquery(a *sqlArgs, user string) string {
 // by id, plus the last id returned (for the next cursor).
 func ogcMeasurementFeatures(ctx context.Context, f ogcHistoryFilter, after int64, limit int) ([]map[string]any, int64, error) {
 	a := &sqlArgs{}
-	where := []string{"m.id > " + a.add(after)}
+	where := []string{"m.id > " + a.add(after), ogcNotNullIsland("m")}
 	if f.hasBBox {
 		where = append(where, fmt.Sprintf("m.geom && ST_MakeEnvelope(%s, %s, %s, %s, 4326)",
 			a.add(f.minLon), a.add(f.minLat), a.add(f.maxLon), a.add(f.maxLat)))
@@ -200,6 +215,9 @@ func ogcMeasurementFeatures(ctx context.Context, f ogcHistoryFilter, after int64
 	}
 	if f.maxValue != nil {
 		where = append(where, "m.doserate <= "+a.add(*f.maxValue))
+	}
+	if f.maxSpeed != nil {
+		where = append(where, "(m.speed IS NULL OR m.speed < "+a.add(*f.maxSpeed)+")")
 	}
 
 	// The page is materialized before the uploader lookup: with a per-row
@@ -297,8 +315,36 @@ func ogcTrackFeatures(ctx context.Context, f ogcHistoryFilter, lineGeom bool, li
 
 	geomSQL := `ST_AsGeoJSON(ST_MakeEnvelope(ts.min_lon, ts.min_lat, ts.max_lon, ts.max_lat, 4326), 6)`
 	if lineGeom {
-		geomSQL = `(SELECT ST_AsGeoJSON(ST_Simplify(ST_MakeLine(mk.geom ORDER BY mk.date, mk.id), 0.0002), 6)
-			FROM markers mk WHERE mk.trackid = ts.trackid)`
+		// Line parts are split wherever consecutive points are more than
+		// ogcGapMeters apart (recording gaps: device off, train/flight not
+		// logged). With max_speed, fast readings are dropped and parts are
+		// also split where the implied speed between points reaches it
+		// (flights where the device logged little/no speed).
+		brk := "ST_DistanceSphere(mk.geom, LAG(mk.geom) OVER w) > " + strconv.Itoa(ogcGapMeters)
+		speedFilter := ""
+		if f.maxSpeed != nil {
+			ms := a.add(*f.maxSpeed)
+			brk += ` OR ST_DistanceSphere(mk.geom, LAG(mk.geom) OVER w)
+									/ GREATEST(mk.date - LAG(mk.date) OVER w, 1) >= ` + ms
+			speedFilter = " AND (mk.speed IS NULL OR mk.speed < " + ms + ")"
+		}
+		geomSQL = `(SELECT ST_AsGeoJSON(ST_Multi(ST_Simplify(ST_Collect(part), 0.0002)), 6)
+			FROM (
+				SELECT ST_MakeLine(geom ORDER BY date, id) AS part
+				FROM (
+					SELECT geom, date, id, SUM(brk) OVER (ORDER BY date, id) AS seg
+					FROM (
+						SELECT mk.geom, mk.date, mk.id,
+							CASE WHEN LAG(mk.geom) OVER w IS NOT NULL AND (` + brk + `)
+							THEN 1 ELSE 0 END AS brk
+						FROM markers mk
+						WHERE mk.trackid = ts.trackid AND ` + ogcNotNullIsland("mk") + speedFilter + `
+						WINDOW w AS (ORDER BY mk.date, mk.id)
+					) pts
+				) segs
+				GROUP BY seg
+				HAVING COUNT(*) > 1
+			) parts)`
 	}
 
 	query := `
@@ -370,6 +416,11 @@ const ogcUploaderCTE = `up AS (
 			WHERE u.track_id IN (SELECT DISTINCT trackid FROM page)
 			ORDER BY u.track_id, u.id
 		)`
+
+// ogcNotNullIsland excludes GPS glitches with a coordinate of exactly 0.
+func ogcNotNullIsland(alias string) string {
+	return alias + ".lat <> 0 AND " + alias + ".lon <> 0"
+}
 
 // rawJSON embeds pre-encoded JSON (from ST_AsGeoJSON) without re-encoding.
 type rawJSON string

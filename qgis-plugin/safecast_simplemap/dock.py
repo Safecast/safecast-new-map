@@ -40,6 +40,7 @@ from .style import apply_dose_style
 WGS84 = QgsCoordinateReferenceSystem("EPSG:4326")
 SETTINGS_PREFIX = "safecast/"
 TRACK_COLUMNS = ["Track", "Start", "Uploader", "Detector", "Points", "Max µSv/h"]
+AIRBORNE_SPEED = 55.56  # m/s (200 km/h): the Safecast web map's airplane threshold
 
 
 class SafecastDock(QDockWidget):
@@ -102,6 +103,12 @@ class SafecastDock(QDockWidget):
             w.setValidator(QDoubleValidator(0.0, 1e6, 4))
             w.setPlaceholderText(ph)
         ff.addRow("µSv/h", self._hbox(self.min_value, QLabel("–"), self.max_value))
+        self.no_airborne = QCheckBox("Exclude airplane data (≥ 200 km/h)")
+        self.no_airborne.setToolTip(
+            "Leaves out readings taken at flying speed and breaks track lines where they jump at "
+            "flying speed. Untick to include flights."
+        )
+        ff.addRow("", self.no_airborne)
         self.max_features = QSpinBox()
         self.max_features.setRange(100, 1_000_000)
         self.max_features.setSingleStep(10_000)
@@ -173,11 +180,13 @@ class SafecastDock(QDockWidget):
         s = QgsSettings()
         self.server.setText(s.value(SETTINGS_PREFIX + "server", api.DEFAULT_SERVER))
         self.max_features.setValue(int(s.value(SETTINGS_PREFIX + "max_features", 50_000)))
+        self.no_airborne.setChecked(s.value(SETTINGS_PREFIX + "no_airborne", True, type=bool))
 
     def _save_settings(self):
         s = QgsSettings()
         s.setValue(SETTINGS_PREFIX + "server", self.server_url())
         s.setValue(SETTINGS_PREFIX + "max_features", self.max_features.value())
+        s.setValue(SETTINGS_PREFIX + "no_airborne", self.no_airborne.isChecked())
 
     def server_url(self):
         return (self.server.text().strip() or api.DEFAULT_SERVER).rstrip("/")
@@ -212,12 +221,16 @@ class SafecastDock(QDockWidget):
             "track_id": ids,
             "min_value": self.min_value.text().strip(),
             "max_value": self.max_value.text().strip(),
+            "max_speed": AIRBORNE_SPEED if self.no_airborne.isChecked() else None,
         }
 
     def _describe(self, params):
-        parts = [f"{k}={v}" for k, v in params.items() if v and k not in ("bbox", "limit", "geometry")]
+        skip = ("bbox", "limit", "geometry", "max_speed")
+        parts = [f"{k}={v}" for k, v in params.items() if v and k not in skip]
         if params.get("bbox"):
             parts.append("map extent")
+        if not params.get("max_speed"):
+            parts.append("incl. airplane")
         return ", ".join(parts) or "all"
 
     # ----------------------------------------------------------- actions

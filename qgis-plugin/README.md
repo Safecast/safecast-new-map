@@ -24,6 +24,7 @@ All Safecast data is released under [CC0](https://creativecommons.org/publicdoma
   legend.
 - **Time-aware:** each layer has a date field set up for the QGIS Temporal Controller, so you
   can animate drives over time.
+- **Clean tracks:** airplane data is excluded by default (you can switch it back on); GPS glitches and recording gaps don't produce straight lines across the map.
 - **Background downloads:** you can keep working while data loads, cancel from the task bar,
   and a feature cap stops very large requests.
 
@@ -71,6 +72,7 @@ where you are.
 | **Detector** | Detector name, partial match (e.g. `bGeigie`, `Radiacode`, `bGeigie-2022`). |
 | **Track IDs** | One or more track IDs, comma-separated (the ID in a simplemap URL `…/trackid/<ID>`). When set, the area filter is ignored. |
 | **µSv/h min / max** | Dose-rate range. For tracks this applies to the track's highest reading; for measurements, to each reading. |
+| **Exclude airplane data** | On by default. Leaves out readings taken at ≥ 200 km/h and breaks track lines where they jump at flying speed, so flights don't show up as long straight lines. Untick to include airborne measurements. |
 | **Max features** | Download stops after this many features (default 50,000). Raise it for big exports. |
 
 ### 3. Find and load data
