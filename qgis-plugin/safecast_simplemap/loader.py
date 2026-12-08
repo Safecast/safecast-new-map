@@ -96,12 +96,11 @@ def _to_value(kind, v):
 def build_layer(collection, name, features):
     """Create a memory layer (EPSG:4326) from GeoJSON feature dicts."""
     fields_spec, temporal_field = SCHEMAS[collection]
-    geom_type = "Point"
-    for f in features:
-        g = f.get("geometry")
-        if g:
-            geom_type = g["type"]
-            break
+    types = {f["geometry"]["type"] for f in features if f.get("geometry")}
+    geom_type = next(iter(types), "Point")
+    multi = any(t.startswith("Multi") for t in types)
+    if multi and not geom_type.startswith("Multi"):
+        geom_type = "Multi" + geom_type
     uri = f"{geom_type}?crs=EPSG:4326&" + "&".join(f"field={n}:{t}" for n, t in fields_spec)
     layer = QgsVectorLayer(uri, name, "memory")
 
@@ -117,7 +116,10 @@ def build_layer(collection, name, features):
             props = dict(props, id=src.get("id"))
         feat.setAttributes([_to_value(t, props.get(n)) for n, t in fields_spec])
         if pf.hasGeometry():
-            feat.setGeometry(pf.geometry())
+            geom = pf.geometry()
+            if multi:
+                geom.convertToMultiType()
+            feat.setGeometry(geom)
         out.append(feat)
     layer.dataProvider().addFeatures(out)
     layer.updateExtents()

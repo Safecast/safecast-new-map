@@ -93,8 +93,11 @@ Each point carries the current `value` + `unit`.
 | `user` | — | `measurements`, `tracks`. Uploader username, partial, case-insensitive. Never matches e-mail |
 | `detector` | — | `measurements`, `tracks`. Partial, case-insensitive |
 | `min_value` / `max_value` | — | µSv/h. For `tracks` it applies to the track's max dose |
+| `max_speed` | — | `measurements`, `tracks`. m/s. Drops readings at/above it; track lines are also split where consecutive points jump at that speed. `55.56` (200 km/h, the web map's ✈️ class) hides airplane data |
 | `after` | 0 | `measurements` only: keyset cursor (marker id) used in `next` links instead of `offset` |
-| `geometry` | `line` | `tracks` only: `line` (simplified path) or `bbox` (fast) |
+| `geometry` | `line` | `tracks` only: `line` (simplified MultiLineString, split at >5 km recording gaps) or `bbox` (fast) |
+
+Readings with a coordinate of exactly 0 (GPS glitches where one axis was lost, e.g. `lat=0, lon=140.02`) are always excluded from `measurements` and track lines.
 
 Item responses include `numberMatched`, `numberReturned`, and `links`
 (`self`, `collection`, and `next` when paged).

@@ -83,3 +83,15 @@ func TestOGCNextLinkKeepsFilters(t *testing.T) {
 		t.Errorf("next link = %s", got)
 	}
 }
+
+func TestParseMaxSpeed(t *testing.T) {
+	f, err := parseOGCHistoryFilter(url.Values{"max_speed": {"55.56"}}, false, 0, 0, 0, 0)
+	if err != nil || f.maxSpeed == nil || *f.maxSpeed != 55.56 {
+		t.Fatalf("max_speed: %+v %v", f.maxSpeed, err)
+	}
+	for _, bad := range []string{"0", "-1", "fast"} {
+		if _, err := parseOGCHistoryFilter(url.Values{"max_speed": {bad}}, false, 0, 0, 0, 0); err == nil {
+			t.Errorf("expected error for max_speed=%s", bad)
+		}
+	}
+}

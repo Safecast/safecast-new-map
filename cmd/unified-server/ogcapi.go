@@ -152,6 +152,7 @@ func (h *RESTHandler) ogcAPIDoc(w http.ResponseWriter, r *http.Request) {
 						ogcStringParam("min_value", "Minimum dose rate in µSv/h (tracks: max dose of track)"),
 						ogcStringParam("max_value", "Maximum dose rate in µSv/h (tracks: max dose of track)"),
 						ogcStringParam("after", "Paging cursor: return measurements with id greater than this (measurements)"),
+						ogcStringParam("max_speed", "m/s; exclude readings at/above this speed and split track lines at faster jumps, e.g. 55.56 (200 km/h) to hide airplane data (measurements, tracks)"),
 						ogcStringParam("geometry", "line (default) or bbox (tracks)"),
 					},
 					"responses": map[string]any{
