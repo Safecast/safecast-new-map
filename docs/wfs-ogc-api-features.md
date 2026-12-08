@@ -139,7 +139,7 @@ Tracks uploaded since the last refresh are missing from this collection.
 
 ## QGIS plugin
 
-`qgis-plugin/safecast_simplemap/` is a QGIS 3.34+/4 plugin that wraps these collections in a
+`qgis-plugin/safecast_simplemap/` is a QGIS 3.28+/4 plugin that wraps these collections in a
 search panel: filters for area/place, dates, user, detector, track IDs and dose; a track result
 table; and one-click layers with the Safecast colour scale. See `qgis-plugin/README.md`.
 

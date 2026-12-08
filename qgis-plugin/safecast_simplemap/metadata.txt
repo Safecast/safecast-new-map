@@ -1,10 +1,10 @@
 [general]
 name=Safecast Simplemap
-qgisMinimumVersion=3.34
+qgisMinimumVersion=3.28
 qgisMaximumVersion=4.99
 description=Search and load Safecast radiation data (tracks, measurements, live sensors) from simplemap.safecast.org.
 about=Search and load Safecast radiation data as QGIS layers: browse bGeigie tracks by area, date, uploader and detector; load their individual measurements; and add the live fixed-sensor network. Data comes from the Safecast OGC API - Features endpoint (https://simplemap.safecast.org/ogc) and is licensed CC0. Layers are styled with the same µSv/h colour scale as the Safecast map.
-version=0.1.0
+version=0.1.1
 author=Safecast
 email=rob@safecast.org
 homepage=https://simplemap.safecast.org
@@ -13,6 +13,7 @@ tracker=https://github.com/Safecast/qgis-safecast-simplemap/issues
 category=Web
 tags=radiation,safecast,ogc,wfs,environment,open data
 icon=icon.svg
+changelog=0.1.1: supports QGIS 3.28+ (tested 3.28 and 4.4)
 experimental=True
 deprecated=False
 supportsQt6=True
