@@ -202,21 +202,22 @@ func ogcMeasurementFeatures(ctx context.Context, f ogcHistoryFilter, after int64
 		where = append(where, "m.doserate <= "+a.add(*f.maxValue))
 	}
 
+	// The page is materialized before the uploader lookup: with a per-row
+	// LATERAL join, a bad bbox row estimate made Postgres run the lookup for
+	// every match (150k+) before applying LIMIT.
 	query := `
-		SELECT m.id, m.doserate, m.countrate, to_timestamp(m.date) AS captured_at,
-			m.lat, m.lon, m.trackid, m.detector, m.device_id, m.altitude, m.speed,
-			m.has_spectrum, up.uploader
-		FROM markers m
-		LEFT JOIN LATERAL (
-			SELECT COALESCE(NULLIF(usr.username, ''), u.username) AS uploader
-			FROM uploads u
-			LEFT JOIN users usr ON u.internal_user_id = usr.id::text
-			WHERE u.track_id = m.trackid
-			LIMIT 1
-		) up ON true
-		WHERE ` + strings.Join(where, " AND ") + `
-		ORDER BY m.id
-		LIMIT ` + a.add(limit)
+		WITH page AS MATERIALIZED (
+			SELECT m.id, m.doserate, m.countrate, to_timestamp(m.date) AS captured_at,
+				m.lat, m.lon, m.trackid, m.detector, m.device_id, m.altitude, m.speed,
+				m.has_spectrum
+			FROM markers m
+			WHERE ` + strings.Join(where, " AND ") + `
+			ORDER BY m.id
+			LIMIT ` + a.add(limit) + `
+		), ` + ogcUploaderCTE + `
+		SELECT page.*, up.uploader
+		FROM page LEFT JOIN up ON up.track_id = page.trackid
+		ORDER BY page.id`
 
 	rows, err := queryRows(ctx, query, a.vals...)
 	if err != nil {
@@ -301,21 +302,21 @@ func ogcTrackFeatures(ctx context.Context, f ogcHistoryFilter, lineGeom bool, li
 	}
 
 	query := `
+		WITH page AS MATERIALIZED (
+			SELECT ts.trackid, ts.marker_count, ts.spectra_count, ts.first_date, ts.last_date,
+				ts.min_lon, ts.min_lat, ts.max_lon, ts.max_lat,
+				ts.avg_doserate, ts.max_doserate, ts.detector
+			FROM track_statistics ts
+			WHERE ` + whereSQL + `
+			ORDER BY ts.last_date DESC NULLS LAST, ts.trackid
+			LIMIT ` + a.add(limit) + ` OFFSET ` + a.add(offset) + `
+		), ` + ogcUploaderCTE + `
 		SELECT ts.trackid, ts.marker_count, ts.spectra_count,
 			to_timestamp(ts.first_date) AS start_time, to_timestamp(ts.last_date) AS end_time,
 			ts.avg_doserate, ts.max_doserate, ts.detector, up.uploader, up.filename,
 			` + geomSQL + ` AS geom_json
-		FROM track_statistics ts
-		LEFT JOIN LATERAL (
-			SELECT COALESCE(NULLIF(usr.username, ''), u.username) AS uploader, u.filename
-			FROM uploads u
-			LEFT JOIN users usr ON u.internal_user_id = usr.id::text
-			WHERE u.track_id = ts.trackid
-			LIMIT 1
-		) up ON true
-		WHERE ` + whereSQL + `
-		ORDER BY ts.last_date DESC NULLS LAST, ts.trackid
-		LIMIT ` + a.add(limit) + ` OFFSET ` + a.add(offset)
+		FROM page ts LEFT JOIN up ON up.track_id = ts.trackid
+		ORDER BY ts.last_date DESC NULLS LAST, ts.trackid`
 
 	rows, err := queryRows(ctx, query, a.vals...)
 	if err != nil {
@@ -358,6 +359,17 @@ func ogcTrackFeatures(ctx context.Context, f ogcHistoryFilter, lineGeom bool, li
 	}
 	return features, matched, nil
 }
+
+// ogcUploaderCTE resolves uploader username (never e-mail) and filename once
+// per distinct track in the materialized "page" CTE.
+const ogcUploaderCTE = `up AS (
+			SELECT DISTINCT ON (u.track_id) u.track_id,
+				COALESCE(NULLIF(usr.username, ''), u.username) AS uploader, u.filename
+			FROM uploads u
+			LEFT JOIN users usr ON u.internal_user_id = usr.id::text
+			WHERE u.track_id IN (SELECT DISTINCT trackid FROM page)
+			ORDER BY u.track_id, u.id
+		)`
 
 // rawJSON embeds pre-encoded JSON (from ST_AsGeoJSON) without re-encoding.
 type rawJSON string
