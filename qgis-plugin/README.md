@@ -52,6 +52,14 @@ After installing, open the panel with the Safecast toolbar button (yellow and bl
 
 ## Using the plugin
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/panel-dark.svg">
+  <img alt="The Safecast panel in QGIS with numbered callouts for every field and button" src="docs/panel-light.svg">
+</picture>
+
+The numbers in the picture match the sections below. Regenerate it with `docs/tools/grab_panel.py`
+(captures the real panel in QGIS) and `docs/tools/make_panel_graphic.py` (adds the callouts).
+
 ### 1. Pick an area
 
 | Option | What it does |
