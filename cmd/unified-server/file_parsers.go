@@ -97,11 +97,13 @@ func processBGeigieZenFile(
 		}
 
 		var (
-			ts  int64
-			cps float64
-			cpm float64
-			lat float64
-			lon float64
+			ts    int64
+			cps   float64
+			cpm   float64
+			lat   float64
+			lon   float64
+			alt   float64
+			altOK bool
 		)
 
 		// Zen variant: 0:$BNRDD 1:ver 2:ISO8601 3:CPM 4:CPS 5:TotalCounts 6:fix 7:LATdmm 8:N/S 9:LONdmm 10:E/W ...
@@ -114,6 +116,12 @@ func processBGeigieZenFile(
 			cps = parseFloat(p[4])
 			lat = parseDMM(p[7], p[8], 2)
 			lon = parseDMM(p[9], p[10], 3)
+			// Field 11 is GPS altitude in metres above sea level.
+			if len(p) > 11 && strings.TrimSpace(p[11]) != "" {
+				if a, err := strconv.ParseFloat(strings.TrimSpace(p[11]), 64); err == nil {
+					alt, altOK = a, true
+				}
+			}
 		} else if len(p) >= 8 { // legacy fallback: decimals (+ optional suffix)
 			// We only accept if date/time parse succeeds via known helper; otherwise skip silently.
 			// If parseBGeigieDateTime isn't present, ts remains 0 and entry is skipped.
@@ -167,6 +175,7 @@ func processBGeigieZenFile(
 			Speed:     0,
 			TrackID:   trackID,
 			Detector:  detector,
+			Altitude:  alt, AltitudeValid: altOK,
 		})
 		parsed++
 	}
@@ -196,7 +205,6 @@ var speedCatalog = map[string]SpeedRange{
 //
 // На запрос HEAD к “/” сразу отвечает 200 OK без тела, чтобы
 // показать, что сервис жив.
-
 
 func parseFloat(value string) float64 {
 	parsedValue, _ := strconv.ParseFloat(value, 64)
@@ -433,6 +441,8 @@ func parseGPX(trackID string, r io.Reader) ([]database.Marker, error) {
 			inTrkpt       bool
 			lat, lon      float64
 			tUnix, doseSv float64
+			ele           float64
+			eleOK         bool
 			count, speed  float64
 		)
 
@@ -452,6 +462,7 @@ func parseGPX(trackID string, r io.Reader) ([]database.Marker, error) {
 				case "trkpt":
 					inTrkpt = true
 					lat, lon, tUnix, doseSv, count, speed = 0, 0, 0, 0, 0, 0
+					ele, eleOK = 0, false
 					for _, a := range el.Attr {
 						if a.Name.Local == "lat" {
 							lat = parseFloat(a.Value)
@@ -465,6 +476,14 @@ func parseGPX(trackID string, r io.Reader) ([]database.Marker, error) {
 						_ = dec.DecodeElement(&ts, &el)
 						if tt, err := time.Parse(time.RFC3339, ts); err == nil {
 							tUnix = float64(tt.Unix())
+						}
+					}
+				case "ele":
+					if inTrkpt {
+						var s string
+						_ = dec.DecodeElement(&s, &el)
+						if v, err := strconv.ParseFloat(strings.TrimSpace(s), 64); err == nil {
+							ele, eleOK = v, true
 						}
 					}
 				case "doserate":
@@ -499,6 +518,7 @@ func parseGPX(trackID string, r io.Reader) ([]database.Marker, error) {
 						DoseRate:  doseSv,
 						CountRate: count,
 						Speed:     speed,
+						Altitude:  ele, AltitudeValid: eleOK,
 					}}
 				}
 			}
