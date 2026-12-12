@@ -1196,6 +1196,7 @@ func main() {
 		log.Fatalf("tile cache: %v", err)
 	}
 	tiles.Use(tileSvc)
+	tileSvc.StartWatcher(context.Background(), tiles.DefaultWatchInterval)
 
 	httpapi.Register(http.DefaultServeMux, httpapi.RegisterConfig{
 		WebServer:                         webServer,

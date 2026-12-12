@@ -28,6 +28,9 @@ type Request struct {
 type Result struct {
 	Body        []byte
 	ContentType string
+	// Stale is true when Body came from the last-resort fallback cache after a
+	// transient render failure; HTTP handlers mark it no-store so clients retry.
+	Stale bool
 }
 
 // Processor builds the bytes for one tile. Implementations must be safe for
@@ -39,6 +42,16 @@ type Processor interface {
 	// does not serve tiles painted by the previous code.
 	Version() string
 	Render(ctx context.Context, req Request) (Result, error)
+}
+
+// GridProcessor is an optional interface implemented by processors whose tile
+// output is derived from a 32x32 CellGrid. Service uses it to short-circuit
+// empty child quadrants and roll up four cached children into their parent
+// without hitting the database.
+type GridProcessor interface {
+	Processor
+	RenderGrid(ctx context.Context, req Request) (*CellGrid, error)
+	EncodeGrid(g *CellGrid) ([]byte, error)
 }
 
 // QuantizeFrom snaps a timestamp to the start of its UTC day.

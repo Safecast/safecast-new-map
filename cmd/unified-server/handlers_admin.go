@@ -18,6 +18,7 @@ import (
 	"safecast-new-map/pkg/countryresolver"
 	"safecast-new-map/pkg/database"
 	safecastfetcher "safecast-new-map/pkg/safecast-fetcher"
+	"safecast-new-map/pkg/tiles"
 )
 
 // =====================
@@ -1259,11 +1260,17 @@ func adminDeleteTrackHandler(w http.ResponseWriter, r *http.Request) {
 	}
 
 	ctx := r.Context()
+	bounds, hasBounds := tiles.TrackBounds(ctx, req.TrackID)
 	err := db.DeleteTrack(ctx, req.TrackID)
 	if err != nil {
 		log.Printf("Error deleting track %s: %v", req.TrackID, err)
 		http.Error(w, "Failed to delete track", http.StatusInternalServerError)
 		return
+	}
+	if hasBounds {
+		if invErr := tiles.InvalidateBounds(bounds); invErr != nil {
+			log.Printf("Error invalidating tiles for deleted track %s: %v", req.TrackID, invErr)
+		}
 	}
 
 	log.Printf("Admin deleted track: %s", req.TrackID)
@@ -1342,11 +1349,17 @@ func adminDeleteMultipleTracksHandler(w http.ResponseWriter, r *http.Request) {
 	var errors []string
 
 	for _, trackID := range req.TrackIDs {
+		bounds, hasBounds := tiles.TrackBounds(ctx, trackID)
 		err := db.DeleteTrack(ctx, trackID)
 		if err != nil {
 			log.Printf("Error deleting track %s: %v", trackID, err)
 			errors = append(errors, fmt.Sprintf("%s: %v", trackID, err))
 		} else {
+			if hasBounds {
+				if invErr := tiles.InvalidateBounds(bounds); invErr != nil {
+					log.Printf("Error invalidating tiles for deleted track %s: %v", trackID, invErr)
+				}
+			}
 			deleted++
 		}
 	}

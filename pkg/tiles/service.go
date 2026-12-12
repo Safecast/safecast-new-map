@@ -2,11 +2,17 @@ package tiles
 
 import (
 	"context"
+	"errors"
+	"time"
 
 	"safecast-new-map/pkg/database"
 )
 
-const maxConcurrentRenders = 4
+const (
+	maxConcurrentRenders = 4
+	renderTimeout        = 60 * time.Second
+	renderRetryDelay     = 250 * time.Millisecond
+)
 
 // Service caches processor output and limits how many cold tiles generate at once.
 type Service struct {
@@ -42,7 +48,9 @@ func (s *Service) RegisterProcessor(p Processor) {
 	s.procs[p.Name()] = p
 }
 
-// Render returns the cached tile or generates it once for this key.
+// Render returns the cached tile, derives it from cached ancestor/child grids
+// when mathematically exact, or generates it once for this key on a detached
+// context so one caller's disconnect never poisons coalesced callers.
 func (s *Service) Render(ctx context.Context, name string, req Request) (Result, error) {
 	p, ok := s.procs[name]
 	if !ok {
@@ -53,22 +61,42 @@ func (s *Service) Render(ctx context.Context, name string, req Request) (Result,
 	if body, ok := s.cache.Get(key); ok {
 		return Result{Body: body, ContentType: p.ContentType()}, nil
 	}
-	return s.flight.Do(key, func() (Result, error) {
+	gp, isGrid := p.(GridProcessor)
+	if isGrid {
+		if res, ok := s.tryGridFastPath(name, gp, req, key); ok {
+			return res, nil
+		}
+	}
+
+	return s.flight.Do(ctx, key, func() (Result, error) {
 		if body, ok := s.cache.Get(key); ok {
 			return Result{Body: body, ContentType: p.ContentType()}, nil
 		}
+		if isGrid {
+			if res, ok := s.tryGridFastPath(name, gp, req, key); ok {
+				return res, nil
+			}
+		}
+
+		renderCtx, cancel := context.WithTimeout(context.Background(), renderTimeout)
+		defer cancel()
+
 		select {
 		case s.slots <- struct{}{}:
-		case <-ctx.Done():
-			return Result{}, ctx.Err()
+		case <-renderCtx.Done():
+			return s.staleOrError(key, p.ContentType(), renderCtx.Err())
 		}
 		defer func() { <-s.slots }()
-		res, err := p.Render(ctx, req)
+
+		res, grid, err := s.renderWithRetry(renderCtx, p, gp, req)
 		if err != nil {
-			return Result{}, err
+			return s.staleOrError(key, p.ContentType(), err)
 		}
 		if res.ContentType == "" {
 			res.ContentType = p.ContentType()
+		}
+		if grid != nil {
+			_ = s.cache.PutGrid(key, grid)
 		}
 		if err := s.cache.Put(key, res.Body); err != nil {
 			return Result{}, err
@@ -77,11 +105,150 @@ func (s *Service) Render(ctx context.Context, name string, req Request) (Result,
 	})
 }
 
+func (s *Service) renderWithRetry(ctx context.Context, p Processor, gp GridProcessor, req Request) (Result, *CellGrid, error) {
+	res, grid, err := renderOnce(ctx, p, gp, req)
+	if err == nil || errors.Is(err, ErrUnknownProcessor) || ctx.Err() != nil {
+		return res, grid, err
+	}
+	timer := time.NewTimer(renderRetryDelay)
+	defer timer.Stop()
+	select {
+	case <-timer.C:
+	case <-ctx.Done():
+		return Result{}, nil, err
+	}
+	return renderOnce(ctx, p, gp, req)
+}
+
+func renderOnce(ctx context.Context, p Processor, gp GridProcessor, req Request) (Result, *CellGrid, error) {
+	if gp != nil {
+		grid, err := gp.RenderGrid(ctx, req)
+		if err != nil {
+			return Result{}, nil, err
+		}
+		body, err := gp.EncodeGrid(grid)
+		if err != nil {
+			return Result{}, nil, err
+		}
+		return Result{Body: body, ContentType: gp.ContentType()}, grid, nil
+	}
+	res, err := p.Render(ctx, req)
+	return res, nil, err
+}
+
+func (s *Service) staleOrError(key, contentType string, err error) (Result, error) {
+	if staleBody, ok := s.cache.GetStale(key); ok {
+		return Result{Body: staleBody, ContentType: contentType, Stale: true}, nil
+	}
+	return Result{}, err
+}
+
+// tryGridFastPath resolves req without touching the database when either:
+// 1. A cached ancestor tile proves req's area has zero occupied cells, or
+// 2. All four z+1 child tiles have cached CellGrids that roll up exactly.
+func (s *Service) tryGridFastPath(name string, gp GridProcessor, req Request, key string) (Result, bool) {
+	if s.cache == nil {
+		return Result{}, false
+	}
+
+	// Fast path 1: empty ancestor / empty parent quadrant short-circuit.
+	if req.Tile.Z > 0 {
+		cur := req.Tile
+		for depth := 0; cur.Z > 0; depth++ {
+			parent := TileID{Z: cur.Z - 1, X: cur.X >> 1, Y: cur.Y >> 1}
+			parentReq := req
+			parentReq.Tile = parent
+			parentKey := cacheKey(name, gp.Version(), parentReq)
+			if pg, ok := s.cache.GetGrid(parentKey); ok {
+				isEmpty := pg.Empty()
+				if !isEmpty && depth == 0 {
+					isEmpty = pg.QuadrantEmpty(req.Tile.X&1, req.Tile.Y&1)
+				}
+				if isEmpty {
+					empty := NewCellGrid(0)
+					body := EmptyTilePNG()
+					_ = s.cache.PutGrid(key, empty)
+					_ = s.cache.Put(key, body)
+					return Result{Body: body, ContentType: gp.ContentType()}, true
+				}
+				break
+			}
+			cur = parent
+		}
+	}
+
+	// Fast path 2: exact 4-child parent rollup.
+	if req.Tile.Z < MaxOverviewZoom {
+		var children [4]*CellGrid
+		allPresent := true
+		for q := 0; q < 4; q++ {
+			childReq := req
+			childReq.Tile = TileID{
+				Z: req.Tile.Z + 1,
+				X: req.Tile.X*2 + (q & 1),
+				Y: req.Tile.Y*2 + (q >> 1),
+			}
+			childKey := cacheKey(name, gp.Version(), childReq)
+			cg, ok := s.cache.GetGrid(childKey)
+			if !ok {
+				allPresent = false
+				break
+			}
+			children[q] = cg
+		}
+		if allPresent {
+			rolled := RollupChildren(children)
+			body, err := gp.EncodeGrid(rolled)
+			if err == nil {
+				_ = s.cache.PutGrid(key, rolled)
+				_ = s.cache.Put(key, body)
+				return Result{Body: body, ContentType: gp.ContentType()}, true
+			}
+		}
+	}
+
+	return Result{}, false
+}
+
 // InvalidateBounds drops cached overview tiles that meet b.
 // Tiles that do not meet b stay on disk.
 func (s *Service) InvalidateBounds(b Bounds) error {
-	if s == nil || s.cache == nil {
+	if s == nil {
+		return nil
+	}
+	if s.agg != nil {
+		s.agg.ResetSpanCache()
+	}
+	if s.cache == nil {
 		return nil
 	}
 	return s.cache.InvalidateBounds(b)
+}
+
+// InvalidateTiles drops only the listed tiles and their z=0..z-1 ancestors.
+func (s *Service) InvalidateTiles(tiles []TileID) error {
+	if s == nil {
+		return nil
+	}
+	if s.agg != nil {
+		s.agg.ResetSpanCache()
+	}
+	if s.cache == nil {
+		return nil
+	}
+	return s.cache.InvalidateTiles(tiles)
+}
+
+// InvalidateAll drops every cached overview tile and CellGrid.
+func (s *Service) InvalidateAll() error {
+	if s == nil {
+		return nil
+	}
+	if s.agg != nil {
+		s.agg.ResetSpanCache()
+	}
+	if s.cache == nil {
+		return nil
+	}
+	return s.cache.InvalidateAll()
 }

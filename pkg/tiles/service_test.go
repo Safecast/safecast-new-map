@@ -119,3 +119,195 @@ func TestInvalidateLeavesNeighbor(t *testing.T) {
 		t.Fatalf("neighbor cache = %q, ok=%v", body, ok)
 	}
 }
+
+type fakeGridProc struct {
+	name    string
+	version string
+	calls   atomic.Int32
+	grids   map[TileID]*CellGrid
+}
+
+func (f *fakeGridProc) Name() string        { return f.name }
+func (f *fakeGridProc) ContentType() string { return "image/png" }
+func (f *fakeGridProc) Version() string     { return f.version }
+func (f *fakeGridProc) Render(ctx context.Context, req Request) (Result, error) {
+	g, err := f.RenderGrid(ctx, req)
+	if err != nil {
+		return Result{}, err
+	}
+	b, err := f.EncodeGrid(g)
+	if err != nil {
+		return Result{}, err
+	}
+	return Result{Body: b, ContentType: "image/png"}, nil
+}
+func (f *fakeGridProc) RenderGrid(ctx context.Context, req Request) (*CellGrid, error) {
+	f.calls.Add(1)
+	if g, ok := f.grids[req.Tile]; ok {
+		return g, nil
+	}
+	return NewCellGrid(0), nil
+}
+func (f *fakeGridProc) EncodeGrid(g *CellGrid) ([]byte, error) {
+	return EncodeCellGridPNG(g)
+}
+
+func TestEmptyParentQuadrantShortCircuitAndChildRollup(t *testing.T) {
+	cache, err := OpenCache(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	parent := TileID{Z: 8, X: 227, Y: 100}
+	parentGrid := NewCellGrid(1)
+	parentGrid.Set(2, 2, 0.5, 5) // Only NW quadrant (0,0) is occupied.
+
+	proc := &fakeGridProc{
+		name:    "aggregate",
+		version: "4",
+		grids:   map[TileID]*CellGrid{parent: parentGrid},
+	}
+	s := &Service{
+		cache: cache,
+		procs: map[string]Processor{proc.Name(): proc},
+		slots: make(chan struct{}, maxConcurrentRenders),
+	}
+
+	// Render parent tile once -> caches its CellGrid.
+	if _, err := s.Render(context.Background(), "aggregate", Request{Tile: parent, Speed: "cw"}); err != nil {
+		t.Fatal(err)
+	}
+	if proc.calls.Load() != 1 {
+		t.Fatalf("parent calls = %d, want 1", proc.calls.Load())
+	}
+
+	// Child in SE quadrant (1,1) must short-circuit without calling proc.RenderGrid.
+	seChild := TileID{Z: 9, X: parent.X*2 + 1, Y: parent.Y*2 + 1}
+	res, err := s.Render(context.Background(), "aggregate", Request{Tile: seChild, Speed: "cw"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if proc.calls.Load() != 1 {
+		t.Fatalf("empty child quadrant hit backend: calls = %d, want 1", proc.calls.Load())
+	}
+	if string(res.Body) != string(EmptyTilePNG()) {
+		t.Fatal("short-circuited empty child did not return static empty PNG")
+	}
+
+	// Now test 4-child rollup: populate all 4 children of a new parent at z=7.
+	rollParent := TileID{Z: 7, X: 10, Y: 10}
+	for q := 0; q < 4; q++ {
+		child := TileID{Z: 8, X: rollParent.X*2 + (q & 1), Y: rollParent.Y*2 + (q >> 1)}
+		cg := NewCellGrid(1)
+		cg.Set(4, 4, 0.2*float64(q+1), 2)
+		proc.grids[child] = cg
+		if _, err := s.Render(context.Background(), "aggregate", Request{Tile: child, Speed: "cw"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	callsBefore := proc.calls.Load()
+	rolledRes, err := s.Render(context.Background(), "aggregate", Request{Tile: rollParent, Speed: "cw"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if proc.calls.Load() != callsBefore {
+		t.Fatalf("4-child rollup hit backend: calls %d -> %d", callsBefore, proc.calls.Load())
+	}
+	if len(rolledRes.Body) == 0 {
+		t.Fatal("empty rolled PNG")
+	}
+}
+
+func TestSingleflightCallerCancelDoesNotPoisonPeer(t *testing.T) {
+	cache, err := OpenCache(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	slow := &fakeProc{name: "aggregate", version: "1", delay: 80 * time.Millisecond}
+	s := &Service{
+		cache: cache,
+		procs: map[string]Processor{slow.Name(): slow},
+		slots: make(chan struct{}, maxConcurrentRenders),
+	}
+	req := Request{Tile: TileID{Z: 5, X: 3, Y: 4}}
+
+	ctxA, cancelA := context.WithCancel(context.Background())
+	errChA := make(chan error, 1)
+	go func() {
+		_, err := s.Render(ctxA, "aggregate", req)
+		errChA <- err
+	}()
+	time.Sleep(10 * time.Millisecond)
+
+	errChB := make(chan error, 1)
+	go func() {
+		_, err := s.Render(context.Background(), "aggregate", req)
+		errChB <- err
+	}()
+	time.Sleep(10 * time.Millisecond)
+
+	// Abort caller A mid-flight; caller B must still succeed cleanly.
+	cancelA()
+	if err := <-errChA; err != context.Canceled {
+		t.Fatalf("caller A err = %v, want context.Canceled", err)
+	}
+	if err := <-errChB; err != nil {
+		t.Fatalf("caller B poisoned by caller A cancel: %v", err)
+	}
+	if slow.calls.Load() != 1 {
+		t.Fatalf("calls = %d, want 1", slow.calls.Load())
+	}
+}
+
+type flakyProc struct {
+	failUntil int32
+	calls     atomic.Int32
+}
+
+func (f *flakyProc) Name() string        { return "aggregate" }
+func (f *flakyProc) ContentType() string { return "image/png" }
+func (f *flakyProc) Version() string     { return "1" }
+func (f *flakyProc) Render(ctx context.Context, req Request) (Result, error) {
+	n := f.calls.Add(1)
+	if n <= f.failUntil {
+		return Result{}, context.DeadlineExceeded
+	}
+	return Result{Body: []byte("fresh-png"), ContentType: "image/png"}, nil
+}
+
+func TestTransientRetryAndStaleFallback(t *testing.T) {
+	cache, err := OpenCache(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	// First call fails once, retry succeeds.
+	proc := &flakyProc{failUntil: 1}
+	s := &Service{
+		cache: cache,
+		procs: map[string]Processor{proc.Name(): proc},
+		slots: make(chan struct{}, maxConcurrentRenders),
+	}
+	tile := TileID{Z: 6, X: 1, Y: 2}
+	res, err := s.Render(context.Background(), "aggregate", Request{Tile: tile})
+	if err != nil {
+		t.Fatalf("retry failed: %v", err)
+	}
+	if res.Stale || string(res.Body) != "fresh-png" {
+		t.Fatalf("unexpected res: stale=%v body=%q", res.Stale, res.Body)
+	}
+	if proc.calls.Load() != 2 {
+		t.Fatalf("calls = %d, want 2 (1 failure + 1 retry)", proc.calls.Load())
+	}
+
+	// Invalidate tile (moves copy into stale fallback), then force persistent failures.
+	if err := s.InvalidateTiles([]TileID{tile}); err != nil {
+		t.Fatal(err)
+	}
+	proc.failUntil = 100
+	staleRes, err := s.Render(context.Background(), "aggregate", Request{Tile: tile})
+	if err != nil {
+		t.Fatalf("stale fallback failed: %v", err)
+	}
+	if !staleRes.Stale || string(staleRes.Body) != "fresh-png" {
+		t.Fatalf("expected stale fallback, got stale=%v body=%q", staleRes.Stale, staleRes.Body)
+	}
+}

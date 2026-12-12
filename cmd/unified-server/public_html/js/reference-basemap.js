@@ -70,6 +70,108 @@
   var googleAttrOn = false;
   var status = 'loading';
   var activeReference = cloneRef(REFERENCE);
+  var TILE_PROTOCOL = 'safecast-tile://';
+  var protocolRegistered = false;
+  var hadRadiationError = false;
+  var recoveryTimer = null;
+  var onlineListenerAdded = false;
+
+  function sleepAbortable(ms, signal) {
+    return new Promise(function (resolve, reject) {
+      if (signal && signal.aborted) {
+        reject(new DOMException('Aborted', 'AbortError'));
+        return;
+      }
+      var id = setTimeout(function () {
+        if (signal) signal.removeEventListener('abort', onAbort);
+        resolve();
+      }, ms);
+      function onAbort() {
+        clearTimeout(id);
+        reject(new DOMException('Aborted', 'AbortError'));
+      }
+      if (signal) signal.addEventListener('abort', onAbort, { once: true });
+    });
+  }
+
+  function retryableTileStatus(code) {
+    return code === 408 || code === 429 || (code >= 500 && code < 600);
+  }
+
+  // MapLibre permanently marks a failed raster tile as 'errored' and keeps
+  // upscaling its coarse parent forever. Retrying transient failures inside a
+  // custom protocol keeps the tile in 'loading' state until the child loads.
+  function ensureTileProtocol() {
+    if (protocolRegistered || !window.maplibregl || typeof window.maplibregl.addProtocol !== 'function') return;
+    protocolRegistered = true;
+    window.maplibregl.addProtocol('safecast-tile', function (params, abortController) {
+      var realURL = params.url.indexOf(TILE_PROTOCOL) === 0
+        ? params.url.slice(TILE_PROTOCOL.length)
+        : params.url;
+      var signal = abortController && abortController.signal;
+      var maxAttempts = 6;
+      var attempt = 0;
+
+      function run() {
+        if (signal && signal.aborted) {
+          return Promise.reject(new DOMException('Aborted', 'AbortError'));
+        }
+        attempt++;
+        return fetch(realURL, { signal: signal }).then(function (res) {
+          if (res.ok) {
+            return res.arrayBuffer().then(function (buf) {
+              return {
+                data: buf,
+                cacheControl: res.headers.get('cache-control') || undefined,
+                expires: res.headers.get('expires') || undefined
+              };
+            });
+          }
+          if (retryableTileStatus(res.status) && attempt < maxAttempts) {
+            var delay = Math.min(8000, 400 * Math.pow(2, attempt - 1)) + Math.floor(Math.random() * 200);
+            return sleepAbortable(delay, signal).then(run);
+          }
+          throw new Error('tile http ' + res.status);
+        }).catch(function (err) {
+          if ((signal && signal.aborted) || (err && err.name === 'AbortError')) throw err;
+          if (attempt < maxAttempts) {
+            var delay = Math.min(8000, 400 * Math.pow(2, attempt - 1)) + Math.floor(Math.random() * 200);
+            return sleepAbortable(delay, signal).then(run);
+          }
+          throw err;
+        });
+      }
+
+      return run();
+    });
+  }
+
+  function wrappedTileURL(url) {
+    if (!url) return '';
+    if (!protocolRegistered) return url;
+    if (url.indexOf(TILE_PROTOCOL) === 0) return url;
+    return TILE_PROTOCOL + url;
+  }
+
+  function reloadRadiationSource() {
+    if (!gl || !radiationVisible || !radiationURL) return;
+    var src = gl.getSource('safecast-radiation');
+    if (!src || typeof src.setTiles !== 'function') return;
+    hadRadiationError = false;
+    var wrapped = wrappedTileURL(radiationURL);
+    src.setTiles([wrapped]);
+    appliedRadiationURL = wrapped;
+  }
+
+  function scheduleRadiationRecovery(delayMs) {
+    if (recoveryTimer) return;
+    recoveryTimer = setTimeout(function () {
+      recoveryTimer = null;
+      if (hadRadiationError && navigator.onLine !== false) {
+        reloadRadiationSource();
+      }
+    }, delayMs);
+  }
 
   function cloneRef(src) {
     return JSON.parse(JSON.stringify(src));
@@ -528,9 +630,11 @@
 
   function applyRadiation() {
     if (!gl || !gl.getSource('safecast-radiation')) return;
-    if (radiationURL && radiationURL !== appliedRadiationURL) {
-      gl.getSource('safecast-radiation').setTiles([radiationURL]);
-      appliedRadiationURL = radiationURL;
+    var wrapped = wrappedTileURL(radiationURL);
+    if (wrapped && wrapped !== appliedRadiationURL) {
+      hadRadiationError = false;
+      gl.getSource('safecast-radiation').setTiles([wrapped]);
+      appliedRadiationURL = wrapped;
     }
     if (gl.getLayer('safecast-radiation')) {
       var show = radiationVisible && !!radiationURL;
@@ -653,7 +757,8 @@
   }
 
   function applyLoadedStyle(json, theme) {
-    var baked = radiationURL || placeholderTiles();
+    ensureTileProtocol();
+    var baked = wrappedTileURL(radiationURL || placeholderTiles());
     var style = composeStyle(json, theme, baked);
     appliedSignature = styleSignature();
     appliedRadiationURL = baked;
@@ -668,6 +773,17 @@
       glLayer.addTo(map);
       gl = glLayer.getMaplibreMap();
       gl.on('style.load', onStyleLoad);
+      gl.on('error', function (ev) {
+        if (!ev || ev.sourceId !== 'safecast-radiation') return;
+        hadRadiationError = true;
+        scheduleRadiationRecovery(5000);
+      });
+      if (!onlineListenerAdded) {
+        onlineListenerAdded = true;
+        window.addEventListener('online', function () {
+          if (hadRadiationError) reloadRadiationSource();
+        });
+      }
       status = 'vector';
       api.status = 'vector';
       document.documentElement.dataset.basemap = 'vector';

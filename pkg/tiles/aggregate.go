@@ -1,18 +1,27 @@
 package tiles
 
 import (
-	"bytes"
 	"context"
 	"database/sql"
 	"fmt"
-	"image"
 	"image/color"
-	"image/png"
 	"math"
 	"strings"
+	"sync"
+	"time"
 
 	"safecast-new-map/pkg/database"
 )
+
+const (
+	spanCacheTTL     = 15 * time.Second
+	spanCacheMaxSize = 256
+)
+
+type spanCacheEntry struct {
+	span    DateSpan
+	expires time.Time
+}
 
 // Aggregate reduces the measurements in each Web Mercator cell to one value
 // and paints that cell. The color is the reduced dose. The opacity is how
@@ -22,6 +31,9 @@ import (
 type Aggregate struct {
 	DB     *database.Database
 	DBType string
+
+	spanMu    sync.Mutex
+	spanCache map[string]spanCacheEntry
 }
 
 // Name is the URL path segment for this processor.
@@ -34,24 +46,56 @@ func (a *Aggregate) ContentType() string { return "image/png" }
 // so a cached stamp from an older renderer is not reused.
 func (a *Aggregate) Version() string { return "4" }
 
-// Render reads the raw points inside the tile and encodes a paletted PNG.
+// Render aggregates the tile into a 32x32 CellGrid and encodes a paletted PNG.
 func (a *Aggregate) Render(ctx context.Context, req Request) (Result, error) {
-	if a == nil || a.DB == nil {
-		return Result{}, fmt.Errorf("tiles: aggregate database is not configured")
-	}
-	bounds, ok := TileBounds(req.Tile)
-	if !ok {
-		return Result{}, fmt.Errorf("tiles: tile %d/%d/%d is outside the XYZ grid", req.Tile.Z, req.Tile.X, req.Tile.Y)
-	}
-	points, err := a.Load(ctx, bounds, req.From, req.To, req.Speed)
+	grid, err := a.RenderGrid(ctx, req)
 	if err != nil {
 		return Result{}, err
 	}
-	body, err := EncodePNG(Bin(points, req.Tile))
+	body, err := a.EncodeGrid(grid)
 	if err != nil {
 		return Result{}, err
 	}
 	return Result{Body: body, ContentType: a.ContentType()}, nil
+}
+
+// RenderGrid computes the compact 32x32 CellGrid for req. On PostgreSQL (pgx)
+// it pushes spatial filtering (PostGIS GIST) and cell GROUP BY into SQL so at
+// most 1,024 rows cross the wire. Other backends keep portable SQL + Go Bin.
+func (a *Aggregate) RenderGrid(ctx context.Context, req Request) (*CellGrid, error) {
+	if a == nil || a.DB == nil {
+		return nil, fmt.Errorf("tiles: aggregate database is not configured")
+	}
+	bounds, ok := TileBounds(req.Tile)
+	if !ok {
+		return nil, fmt.Errorf("tiles: tile %d/%d/%d is outside the XYZ grid", req.Tile.Z, req.Tile.X, req.Tile.Y)
+	}
+	if cleanSpeed(req.Speed) == "none" {
+		return NewCellGrid(0), nil
+	}
+	if strings.EqualFold(a.DBType, "pgx") {
+		return a.loadGridPGX(ctx, req.Tile, bounds, req.From, req.To, req.Speed)
+	}
+	points, err := a.Load(ctx, bounds, req.From, req.To, req.Speed)
+	if err != nil {
+		return nil, err
+	}
+	return CellGridFromGrid(Bin(points, req.Tile)), nil
+}
+
+// EncodeGrid paints g into a paletted PNG.
+func (a *Aggregate) EncodeGrid(g *CellGrid) ([]byte, error) {
+	return EncodeCellGridPNG(g)
+}
+
+// ResetSpanCache drops cached viewport date spans after data changes.
+func (a *Aggregate) ResetSpanCache() {
+	if a == nil {
+		return
+	}
+	a.spanMu.Lock()
+	a.spanCache = nil
+	a.spanMu.Unlock()
 }
 
 // Point is the narrow row the aggregate needs. The full marker payload stays
@@ -238,6 +282,35 @@ type ProbeHit struct {
 	Latest      int64   `json:"latest,omitempty"`
 }
 
+// CellBounds returns the geographic rectangle covered by global cell (cx, cy) at zoom z.
+func CellBounds(cx, cy, z int) (Bounds, bool) {
+	if z < 0 || z > 22 {
+		return Bounds{}, false
+	}
+	maxCells := cellsPerAxis << uint(z)
+	if cx < 0 || cy < 0 || cx >= maxCells || cy >= maxCells {
+		return Bounds{}, false
+	}
+	n := float64(uint(TileSize) << uint(z))
+	west := float64(cx*CellPixels)/n*360 - 180
+	east := float64((cx+1)*CellPixels)/n*360 - 180
+	north := latFromWebY(float64(cy*CellPixels) / n)
+	south := latFromWebY(float64((cy+1)*CellPixels) / n)
+	return Bounds{MinLat: south, MaxLat: north, MinLon: west, MaxLon: east}, true
+}
+
+// sqlWebY mirrors the single-evaluation Web Mercator SQL expression used on
+// PostgreSQL so unit tests can assert parity with webY across all latitudes.
+func sqlWebY(lat float64) float64 {
+	if lat > webMercatorLimit {
+		lat = webMercatorLimit
+	}
+	if lat < -webMercatorLimit {
+		lat = -webMercatorLimit
+	}
+	return 0.5 - math.Log(math.Tan(0.7853981633974483+lat*0.008726646259971648))*0.15915494309189535
+}
+
 // Probe returns the winning raw point in the aggregation cell that contains lat, lon.
 // speed uses the same bands as the map checkboxes; see Request.Speed.
 func (a *Aggregate) Probe(ctx context.Context, lat, lon float64, z int, from, to int64, speed string) (ProbeHit, error) {
@@ -245,19 +318,34 @@ func (a *Aggregate) Probe(ctx context.Context, lat, lon float64, z int, from, to
 	if !ok {
 		return ProbeHit{}, fmt.Errorf("tiles: probe location is outside the map")
 	}
-	bounds, ok := TileBounds(id)
-	if !ok {
-		return ProbeHit{}, fmt.Errorf("tiles: probe tile is invalid")
-	}
-	points, err := a.Load(ctx, bounds, from, to, speed)
-	if err != nil {
-		return ProbeHit{}, err
-	}
-	grid := Bin(points, id)
 	cx, cy, ok := CellIndex(lat, lon, id.Z)
 	if !ok {
 		return ProbeHit{}, nil
 	}
+	cellBounds, ok := CellBounds(cx, cy, id.Z)
+	if !ok {
+		return ProbeHit{}, fmt.Errorf("tiles: probe cell is invalid")
+	}
+	if cleanSpeed(speed) == "none" {
+		return ProbeHit{}, nil
+	}
+	// Expand by ~0.1 mm so points right on a Web Mercator cell edge are never
+	// lost to float round-trip; exact CellIndex filtering still owns the boundary.
+	const eps = 1e-9
+	padded := Bounds{
+		MinLat: math.Max(-90, cellBounds.MinLat-eps),
+		MaxLat: math.Min(90, cellBounds.MaxLat+eps),
+		MinLon: math.Max(-180, cellBounds.MinLon-eps),
+		MaxLon: math.Min(180, cellBounds.MaxLon+eps),
+	}
+	if strings.EqualFold(a.DBType, "pgx") {
+		return a.probePGX(ctx, id.Z, cx, cy, padded, from, to, speed)
+	}
+	points, err := a.Load(ctx, padded, from, to, speed)
+	if err != nil {
+		return ProbeHit{}, err
+	}
+	grid := Bin(points, id)
 	cell, ok := grid.At(cx, cy)
 	if !ok || !cell.Occupied {
 		return ProbeHit{}, nil
@@ -286,6 +374,10 @@ type DateSpan struct {
 	OK  bool  `json:"ok"`
 }
 
+func spanCacheKey(b Bounds) string {
+	return fmt.Sprintf("%.2f:%.2f:%.2f:%.2f", b.MinLat, b.MinLon, b.MaxLat, b.MaxLon)
+}
+
 // DateSpan returns the date slider range for a viewport. It ignores any
 // date the user has already picked: on the marker map that range is taken
 // from every stored measurement in view, and the chosen filter is applied
@@ -294,6 +386,15 @@ func (a *Aggregate) DateSpan(ctx context.Context, bounds Bounds) (DateSpan, erro
 	if a == nil || a.DB == nil {
 		return DateSpan{}, fmt.Errorf("tiles: aggregate database is not configured")
 	}
+	key := spanCacheKey(bounds)
+	now := time.Now()
+	a.spanMu.Lock()
+	if entry, ok := a.spanCache[key]; ok && now.Before(entry.expires) {
+		a.spanMu.Unlock()
+		return entry.span, nil
+	}
+	a.spanMu.Unlock()
+
 	query, args := dateSpanQuery(a.DBType, bounds)
 	var span DateSpan
 	err := a.DB.WithWebRead(ctx, func(jobCtx context.Context, conn *sql.DB) error {
@@ -311,13 +412,180 @@ func (a *Aggregate) DateSpan(ctx context.Context, bounds Bounds) (DateSpan, erro
 	if err != nil {
 		return DateSpan{}, err
 	}
+
+	a.spanMu.Lock()
+	if a.spanCache == nil || len(a.spanCache) >= spanCacheMaxSize {
+		a.spanCache = make(map[string]spanCacheEntry, 32)
+	}
+	a.spanCache[key] = spanCacheEntry{span: span, expires: time.Now().Add(spanCacheTTL)}
+	a.spanMu.Unlock()
 	return span, nil
 }
 
+// pgxWebYExpr computes Web Mercator normalized Y in [0, 1] with a single TAN/LN
+// per row. Matches webY(lat) in xyz.go to float64 precision.
+const pgxWebYExpr = `(0.5 - LN(TAN(0.7853981633974483 + LEAST(85.0511287798066, GREATEST(-85.0511287798066, lat)) * 0.008726646259971648)) * 0.15915494309189535)`
+
+// loadGridPGX pushes spatial lookup (PostGIS GIST) and 32x32 cell aggregation
+// into PostgreSQL so at most 1,024 rows cross the wire per tile.
+func (a *Aggregate) loadGridPGX(ctx context.Context, id TileID, bounds Bounds, from, to int64, speed string) (*CellGrid, error) {
+	query, args := gridQueryPGX(id, bounds, from, to, speed)
+	grid := NewCellGrid(64)
+	err := a.DB.WithWebRead(ctx, func(jobCtx context.Context, conn *sql.DB) error {
+		rows, err := conn.QueryContext(jobCtx, query, args...)
+		if err != nil {
+			return fmt.Errorf("tiles: query grid: %w", err)
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var lx, ly, count int
+			var dose float64
+			if err := rows.Scan(&lx, &ly, &dose, &count); err != nil {
+				return fmt.Errorf("tiles: scan grid cell: %w", err)
+			}
+			// Skip boundary points that belong to an adjacent tile.
+			if lx < 0 || ly < 0 || lx >= cellsPerAxis || ly >= cellsPerAxis || count <= 0 {
+				continue
+			}
+			grid.Set(lx, ly, dose, count)
+		}
+		if err := rows.Err(); err != nil {
+			return fmt.Errorf("tiles: iterate grid: %w", err)
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return grid, nil
+}
+
+func gridQueryPGX(id TileID, b Bounds, from, to int64, speed string) (string, []any) {
+	n := float64(uint(TileSize) << uint(id.Z))
+	nMax := n - 1
+	originX := id.X * cellsPerAxis
+	originY := id.Y * cellsPerAxis
+
+	args := []any{
+		0,        // $1 zoom
+		b.MinLon, // $2 minLon
+		b.MinLat, // $3 minLat
+		b.MaxLon, // $4 maxLon
+		b.MaxLat, // $5 maxLat
+		nMax,     // $6 n-1 clamp
+		n,        // $7 world pixels
+		originX,  // $8 tile origin cell X
+		originY,  // $9 tile origin cell Y
+	}
+	ph := func() string {
+		args = append(args, nil)
+		return fmt.Sprintf("$%d", len(args))
+	}
+
+	q := fmt.Sprintf(`SELECT
+  FLOOR(LEAST($6, GREATEST(0.0, (lon + 180.0) / 360.0 * $7)))::int / %d - $8 AS lx,
+  FLOOR(LEAST($6, GREATEST(0.0, %s * $7)))::int / %d - $9 AS ly,
+  MAX(doserate),
+  COUNT(*)
+FROM markers
+WHERE zoom = $1
+  AND geom && ST_MakeEnvelope($2, $3, $4, $5, 4326)
+  AND lat >= $3 AND lat <= $5 AND lon >= $2 AND lon <= $4
+  AND doserate IS NOT NULL`, CellPixels, pgxWebYExpr, CellPixels)
+
+	if from > 0 {
+		p := ph()
+		args[len(args)-1] = from
+		q += " AND date >= " + p
+	}
+	if to > 0 {
+		p := ph()
+		args[len(args)-1] = to
+		q += " AND date <= " + p
+	}
+	q = appendSpeed(q, cleanSpeed(speed), ph, &args)
+	q += " GROUP BY 1, 2"
+	return q, args
+}
+
+func (a *Aggregate) probePGX(ctx context.Context, z, cx, cy int, b Bounds, from, to int64, speed string) (ProbeHit, error) {
+	winnerQ, statsQ, args := probeQueriesPGX(z, cx, cy, b, from, to, speed)
+	var hit ProbeHit
+	err := a.DB.WithWebRead(ctx, func(jobCtx context.Context, conn *sql.DB) error {
+		var has any
+		err := conn.QueryRowContext(jobCtx, winnerQ, args...).Scan(
+			&hit.ID, &hit.Lat, &hit.Lon, &hit.DoseRate, &hit.Date, &hit.TrackID, &has,
+		)
+		if err == sql.ErrNoRows {
+			return nil
+		}
+		if err != nil {
+			return fmt.Errorf("tiles: probe winner: %w", err)
+		}
+		hit.Found = true
+		hit.HasSpectrum = asBool(has)
+		var count, tracks int
+		var latest sql.NullInt64
+		if err := conn.QueryRowContext(jobCtx, statsQ, args...).Scan(&count, &tracks, &latest); err != nil {
+			return fmt.Errorf("tiles: probe stats: %w", err)
+		}
+		hit.Count = count
+		hit.Tracks = tracks
+		if latest.Valid {
+			hit.Latest = latest.Int64
+		}
+		return nil
+	})
+	if err != nil {
+		return ProbeHit{}, err
+	}
+	return hit, nil
+}
+
+func probeQueriesPGX(z, cx, cy int, b Bounds, from, to int64, speed string) (winnerQ, statsQ string, args []any) {
+	n := float64(uint(TileSize) << uint(z))
+	nMax := n - 1
+	args = []any{
+		0,        // $1 zoom
+		b.MinLon, // $2 minLon
+		b.MinLat, // $3 minLat
+		b.MaxLon, // $4 maxLon
+		b.MaxLat, // $5 maxLat
+		nMax,     // $6 n-1 clamp
+		n,        // $7 world pixels
+		cx,       // $8 global cell X
+		cy,       // $9 global cell Y
+	}
+	ph := func() string {
+		args = append(args, nil)
+		return fmt.Sprintf("$%d", len(args))
+	}
+	where := fmt.Sprintf(`WHERE zoom = $1
+  AND geom && ST_MakeEnvelope($2, $3, $4, $5, 4326)
+  AND lat >= $3 AND lat <= $5 AND lon >= $2 AND lon <= $4
+  AND doserate IS NOT NULL
+  AND FLOOR(LEAST($6, GREATEST(0.0, (lon + 180.0) / 360.0 * $7)))::int / %d = $8
+  AND FLOOR(LEAST($6, GREATEST(0.0, %s * $7)))::int / %d = $9`, CellPixels, pgxWebYExpr, CellPixels)
+	if from > 0 {
+		p := ph()
+		args[len(args)-1] = from
+		where += " AND date >= " + p
+	}
+	if to > 0 {
+		p := ph()
+		args[len(args)-1] = to
+		where += " AND date <= " + p
+	}
+	where = appendSpeed(where, cleanSpeed(speed), ph, &args)
+	winnerQ = `SELECT id, lat, lon, doserate, date, COALESCE(trackid, ''), COALESCE(has_spectrum, FALSE) FROM markers ` +
+		where + ` ORDER BY doserate DESC, date DESC, id ASC LIMIT 1`
+	statsQ = `SELECT COUNT(*), COUNT(DISTINCT NULLIF(trackid, '')), MAX(date) FROM markers ` + where
+	return winnerQ, statsQ, args
+}
+
 // Load reads zoom=0 points inside bounds through the web-read lane.
-// The predicate is zoom plus a latitude/longitude range so the existing
-// (zoom, lat, lon) btree can bound the scan. Date bounds and the speed
-// band are optional. speed "all" does not constrain speed.
+// On PostgreSQL it uses the PostGIS GIST spatial index; on other engines it
+// uses the (zoom, lat, lon) btree. Date bounds and the speed band are optional.
 func (a *Aggregate) Load(ctx context.Context, bounds Bounds, from, to int64, speed string) ([]Point, error) {
 	query, args := pointQuery(a.DBType, bounds, from, to, speed)
 	var points []Point
@@ -348,8 +616,9 @@ func (a *Aggregate) Load(ctx context.Context, bounds Bounds, from, to int64, spe
 }
 
 func pointQuery(dbType string, b Bounds, from, to int64, speed string) (string, []any) {
+	pgx := strings.EqualFold(dbType, "pgx")
 	dose, track, spectrum := "doseRate", "trackID", "COALESCE(has_spectrum, 0)"
-	if strings.EqualFold(dbType, "pgx") {
+	if pgx {
 		dose, track, spectrum = "doserate", "trackid", "COALESCE(has_spectrum, FALSE)"
 	} else if strings.EqualFold(dbType, "duckdb") {
 		spectrum = "COALESCE(has_spectrum, FALSE)"
@@ -357,23 +626,36 @@ func pointQuery(dbType string, b Bounds, from, to int64, speed string) (string, 
 	var args []any
 	ph := func() string {
 		args = append(args, nil)
-		if strings.EqualFold(dbType, "pgx") {
+		if pgx {
 			return fmt.Sprintf("$%d", len(args))
 		}
 		return "?"
 	}
-	// Fill placeholders in order after the SQL text is chosen.
-	zoom := ph()
-	minLat, maxLat, minLon, maxLon := ph(), ph(), ph(), ph()
-	args[0] = 0
-	args[1] = b.MinLat
-	args[2] = b.MaxLat
-	args[3] = b.MinLon
-	args[4] = b.MaxLon
-	q := fmt.Sprintf(`SELECT id, lat, lon, %s, date, COALESCE(%s, ''), %s
+	var q string
+	if pgx {
+		zoom, minLon, minLat, maxLon, maxLat := ph(), ph(), ph(), ph(), ph()
+		args[0] = 0
+		args[1] = b.MinLon
+		args[2] = b.MinLat
+		args[3] = b.MaxLon
+		args[4] = b.MaxLat
+		q = fmt.Sprintf(`SELECT id, lat, lon, %s, date, COALESCE(%s, ''), %s
+FROM markers
+WHERE zoom = %s AND geom && ST_MakeEnvelope(%s, %s, %s, %s, 4326) AND lat >= %s AND lat <= %s AND lon >= %s AND lon <= %s`,
+			dose, track, spectrum, zoom, minLon, minLat, maxLon, maxLat, minLat, maxLat, minLon, maxLon)
+	} else {
+		zoom := ph()
+		minLat, maxLat, minLon, maxLon := ph(), ph(), ph(), ph()
+		args[0] = 0
+		args[1] = b.MinLat
+		args[2] = b.MaxLat
+		args[3] = b.MinLon
+		args[4] = b.MaxLon
+		q = fmt.Sprintf(`SELECT id, lat, lon, %s, date, COALESCE(%s, ''), %s
 FROM markers
 WHERE zoom = %s AND lat BETWEEN %s AND %s AND lon BETWEEN %s AND %s`,
-		dose, track, spectrum, zoom, minLat, maxLat, minLon, maxLon)
+			dose, track, spectrum, zoom, minLat, maxLat, minLon, maxLon)
+	}
 	if from > 0 {
 		p := ph()
 		args[len(args)-1] = from
@@ -391,17 +673,18 @@ WHERE zoom = %s AND lat BETWEEN %s AND %s AND lon BETWEEN %s AND %s`,
 // dateSpanQuery matches the rows observeMarkerDateRange accepts: zoom 0,
 // inside the viewport, with a date, and not a live sensor.
 func dateSpanQuery(dbType string, b Bounds) (string, []any) {
-	args := []any{0, b.MinLat, b.MaxLat, b.MinLon, b.MaxLon}
-	ph := func(i int) string {
-		if strings.EqualFold(dbType, "pgx") {
-			return fmt.Sprintf("$%d", i)
-		}
-		return "?"
+	if strings.EqualFold(dbType, "pgx") {
+		args := []any{0, b.MinLon, b.MinLat, b.MaxLon, b.MaxLat}
+		q := `SELECT MIN(date), MAX(date) FROM markers
+WHERE zoom = $1 AND geom && ST_MakeEnvelope($2, $3, $4, $5, 4326)
+AND lat >= $3 AND lat <= $5 AND lon >= $2 AND lon <= $4
+AND date IS NOT NULL AND (speed >= 0 OR speed IS NULL)`
+		return q, args
 	}
-	q := fmt.Sprintf(`SELECT MIN(date), MAX(date) FROM markers
-WHERE zoom = %s AND lat BETWEEN %s AND %s AND lon BETWEEN %s AND %s
-AND date IS NOT NULL AND COALESCE(speed, 0) >= 0`,
-		ph(1), ph(2), ph(3), ph(4), ph(5))
+	args := []any{0, b.MinLat, b.MaxLat, b.MinLon, b.MaxLon}
+	q := `SELECT MIN(date), MAX(date) FROM markers
+WHERE zoom = ? AND lat BETWEEN ? AND ? AND lon BETWEEN ? AND ?
+AND date IS NOT NULL AND (speed >= 0 OR speed IS NULL)`
 	return q, args
 }
 
@@ -411,37 +694,47 @@ const (
 	speedPlaneMin = 55.56 // 200 km/h
 )
 
-// appendSpeed keeps the rows the map's speed checkboxes would draw.
-// A missing speed counts as walking, the same way a marker with no speed does.
-// Negative speeds are realtime sensors and stay out of these bands.
+// appendSpeed keeps the rows the map's speed checkboxes would draw, merging
+// contiguous bands so the planner evaluates a single range instead of nested
+// COALESCE OR clauses. A missing speed counts as walking; negative speeds are
+// realtime sensors and stay excluded.
 func appendSpeed(q, token string, ph func() string, args *[]any) string {
 	switch token {
 	case "all":
 		return q
 	case "none":
 		return q + " AND 0 = 1"
-	}
-	var parts []string
-	if strings.Contains(token, "w") {
-		p := ph()
+	case "acw":
+		return q + " AND (speed >= 0 OR speed IS NULL)"
+	case "cw":
+		hi := ph()
+		(*args)[len(*args)-1] = speedPlaneMin
+		return q + fmt.Sprintf(" AND ((speed >= 0 AND speed < %s) OR speed IS NULL)", hi)
+	case "ac":
+		lo := ph()
 		(*args)[len(*args)-1] = speedWalkMax
-		parts = append(parts, fmt.Sprintf("(COALESCE(speed, 0) >= 0 AND COALESCE(speed, 0) < %s)", p))
-	}
-	if strings.Contains(token, "c") {
+		return q + fmt.Sprintf(" AND speed >= %s", lo)
+	case "w":
+		hi := ph()
+		(*args)[len(*args)-1] = speedWalkMax
+		return q + fmt.Sprintf(" AND ((speed >= 0 AND speed < %s) OR speed IS NULL)", hi)
+	case "c":
 		lo, hi := ph(), ph()
 		(*args)[len(*args)-2] = speedWalkMax
 		(*args)[len(*args)-1] = speedPlaneMin
-		parts = append(parts, fmt.Sprintf("(speed >= %s AND speed < %s)", lo, hi))
-	}
-	if strings.Contains(token, "a") {
-		p := ph()
+		return q + fmt.Sprintf(" AND (speed >= %s AND speed < %s)", lo, hi)
+	case "a":
+		lo := ph()
 		(*args)[len(*args)-1] = speedPlaneMin
-		parts = append(parts, fmt.Sprintf("(speed >= %s)", p))
-	}
-	if len(parts) == 0 {
+		return q + fmt.Sprintf(" AND speed >= %s", lo)
+	case "aw":
+		wMax, pMin := ph(), ph()
+		(*args)[len(*args)-2] = speedWalkMax
+		(*args)[len(*args)-1] = speedPlaneMin
+		return q + fmt.Sprintf(" AND ((speed >= 0 AND speed < %s) OR speed IS NULL OR speed >= %s)", wMax, pMin)
+	default:
 		return q + " AND 0 = 1"
 	}
-	return q + " AND (" + strings.Join(parts, " OR ") + ")"
 }
 
 func asBool(v any) bool {
@@ -506,42 +799,7 @@ func quantizeAlpha(a uint8) uint8 {
 // fully transparent. Color comes from the reduced dose and opacity from the
 // observation count; the two are not mixed.
 func EncodePNG(g Grid) ([]byte, error) {
-	pal := color.Palette{color.NRGBA{0, 0, 0, 0}}
-	indexOf := map[[4]uint8]uint8{}
-	img := image.NewPaletted(image.Rect(0, 0, TileSize, TileSize), pal)
-	for ly := 0; ly < cellsPerAxis; ly++ {
-		for lx := 0; lx < cellsPerAxis; lx++ {
-			c := g.Cells[ly*cellsPerAxis+lx]
-			if !c.Occupied {
-				continue
-			}
-			cr, cg, cb := ColorForDose(c.Dose)
-			ca := quantizeAlpha(alphaForCount(c.Count))
-			key := [4]uint8{cr, cg, cb, ca}
-			idx, ok := indexOf[key]
-			if !ok {
-				if len(img.Palette) >= 256 {
-					idx = nearest(img.Palette, cr, cg, cb, ca)
-				} else {
-					idx = uint8(len(img.Palette))
-					img.Palette = append(img.Palette, color.NRGBA{R: cr, G: cg, B: cb, A: ca})
-					indexOf[key] = idx
-				}
-			}
-			x0 := lx * CellPixels
-			y0 := ly * CellPixels
-			for y := y0; y < y0+CellPixels; y++ {
-				for x := x0; x < x0+CellPixels; x++ {
-					img.SetColorIndex(x, y, idx)
-				}
-			}
-		}
-	}
-	var buf bytes.Buffer
-	if err := png.Encode(&buf, img); err != nil {
-		return nil, fmt.Errorf("tiles: encode png: %w", err)
-	}
-	return buf.Bytes(), nil
+	return EncodeCellGridPNG(CellGridFromGrid(g))
 }
 
 func nearest(pal color.Palette, r, g, b, a uint8) uint8 {

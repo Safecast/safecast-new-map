@@ -278,3 +278,113 @@ func pointInPixel(t *testing.T, id TileID, x, y int) (lat, lon float64) {
 	}
 	return lat, lon
 }
+
+func TestSQLWebYMatchesCellIndexAcrossLatitudesAndZooms(t *testing.T) {
+	// Sample densely across the full Web Mercator latitude range including
+	// both poles, the equator, and mid-latitude cities.
+	const steps = 1000
+	for i := 0; i <= steps; i++ {
+		lat := -webMercatorLimit + (2*webMercatorLimit)*float64(i)/float64(steps)
+		goY := webY(lat)
+		pgY := sqlWebY(lat)
+		diff := goY - pgY
+		if diff < 0 {
+			diff = -diff
+		}
+		if diff > 1e-12 {
+			t.Fatalf("lat %.8f: webY=%.15f sqlWebY=%.15f diff=%g", lat, goY, pgY, diff)
+		}
+		for z := 0; z <= MaxOverviewZoom; z++ {
+			n := float64(uint(TileSize) << uint(z))
+			wy := pgY * n
+			if wy < 0 {
+				wy = 0
+			}
+			if wy >= n {
+				wy = n - 1
+			}
+			sqlCY := int(wy) / CellPixels
+			_, goCY, ok := CellIndex(lat, 139.7, z)
+			if !ok {
+				t.Fatalf("CellIndex failed at lat=%v z=%d", lat, z)
+			}
+			if sqlCY != goCY {
+				t.Fatalf("lat=%.8f z=%d: sqlCY=%d goCY=%d", lat, z, sqlCY, goCY)
+			}
+		}
+	}
+}
+
+func TestGridQueryPGXUsesGISTAndMergedSpeed(t *testing.T) {
+	id, ok := TileAt(35.675, 139.745, 12)
+	if !ok {
+		t.Fatal("TileAt")
+	}
+	b, _ := TileBounds(id)
+	q, args := gridQueryPGX(id, b, 1_700_000_000, 1_700_100_000, "cw")
+	for _, want := range []string{
+		"geom && ST_MakeEnvelope($2, $3, $4, $5, 4326)",
+		"MAX(doserate)",
+		"COUNT(*)",
+		"GROUP BY 1, 2",
+		"((speed >= 0 AND speed < $12) OR speed IS NULL)",
+	} {
+		if !bytes.Contains([]byte(q), []byte(want)) {
+			t.Fatalf("pgx grid query missing %q:\n%s", want, q)
+		}
+	}
+	if len(args) != 12 {
+		t.Fatalf("pgx grid args len = %d, want 12", len(args))
+	}
+
+	sq, sargs := dateSpanQuery("pgx", b)
+	if !bytes.Contains([]byte(sq), []byte("geom && ST_MakeEnvelope($2, $3, $4, $5, 4326)")) || len(sargs) != 5 {
+		t.Fatalf("pgx dateSpanQuery unexpected: %s (%v)", sq, sargs)
+	}
+}
+
+func TestCellGridBinaryRoundTripAndExactRollup(t *testing.T) {
+	parent := TileID{Z: 10, X: 909, Y: 403}
+	var allPoints []Point
+	var children [4]*CellGrid
+	nextID := int64(1)
+	for q := 0; q < 4; q++ {
+		child := TileID{Z: parent.Z + 1, X: parent.X*2 + (q & 1), Y: parent.Y*2 + (q >> 1)}
+		var pts []Point
+		// Leave the SE quadrant (q == 3) completely empty to test QuadrantEmpty too.
+		if q != 3 {
+			for i := 0; i < 6; i++ {
+				lat, lon := pointInCell(t, child, (i*5)%cellsPerAxis, (i*3+q)%cellsPerAxis, 0.5, 0.5)
+				pts = append(pts, Point{ID: nextID, Lat: lat, Lon: lon, Dose: 0.1 * float64(i+q+1), TrackID: "t"})
+				nextID++
+			}
+		}
+		allPoints = append(allPoints, pts...)
+		cg := CellGridFromGrid(Bin(pts, child))
+		decoded, ok := DecodeGridBinary(EncodeGridBinary(cg))
+		if !ok || len(decoded.Entries) != len(cg.Entries) || decoded.Mask != cg.Mask {
+			t.Fatalf("binary round-trip mismatch for child %d", q)
+		}
+		children[q] = decoded
+	}
+
+	rolled := RollupChildren(children)
+	if !rolled.QuadrantEmpty(1, 1) {
+		t.Fatal("expected SE quadrant (1,1) to be empty")
+	}
+	if rolled.QuadrantEmpty(0, 0) {
+		t.Fatal("expected NW quadrant (0,0) to be occupied")
+	}
+
+	directPNG, err := EncodePNG(Bin(allPoints, parent))
+	if err != nil {
+		t.Fatal(err)
+	}
+	rolledPNG, err := EncodeCellGridPNG(rolled)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(directPNG, rolledPNG) {
+		t.Fatal("4-child rollup PNG differs from direct parent binning")
+	}
+}

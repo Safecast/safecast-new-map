@@ -120,6 +120,21 @@
           updateWhenZooming: false,
           keepBuffer: 0
         });
+        layer.on('tileerror', function (ev) {
+          var img = ev && ev.tile;
+          if (!img || !img.src) return;
+          var tries = Number(img.dataset.retry || '0');
+          if (tries >= 5) return;
+          img.dataset.retry = String(tries + 1);
+          var baseSrc = img.dataset.baseSrc || img.src;
+          img.dataset.baseSrc = baseSrc;
+          var delay = Math.min(8000, 400 * Math.pow(2, tries)) + Math.floor(Math.random() * 200);
+          setTimeout(function () {
+            if (!img.parentNode || !map.hasLayer(layer)) return;
+            var sep = baseSrc.indexOf('?') === -1 ? '?' : '&';
+            img.src = baseSrc + sep + '_r=' + (tries + 1) + '_' + Date.now();
+          }, delay);
+        });
         layer._radiationQuery = tileQuery();
       } else if (layer._radiationQuery !== tileQuery()) {
         layer._radiationQuery = tileQuery();

@@ -46,8 +46,23 @@ func TestHandlerAggregatePNGAndProbe(t *testing.T) {
 	if rr.Header().Get("Content-Type") != "image/png" {
 		t.Fatalf("content type %q", rr.Header().Get("Content-Type"))
 	}
-	if rr.Header().Get("Cache-Control") != "public, max-age=60" {
-		t.Fatalf("cache header %q", rr.Header().Get("Cache-Control"))
+	if rr.Header().Get("Cache-Control") != tileCacheControl {
+		t.Fatalf("cache header %q, want %q", rr.Header().Get("Cache-Control"), tileCacheControl)
+	}
+	etag := rr.Header().Get("ETag")
+	if etag == "" {
+		t.Fatal("missing ETag header")
+	}
+	// Re-requesting with matching If-None-Match returns 304 Not Modified.
+	notModReq := httptest.NewRequest(http.MethodGet, filtered, nil)
+	notModReq.Header.Set("If-None-Match", etag)
+	notModRR := httptest.NewRecorder()
+	mux.ServeHTTP(notModRR, notModReq)
+	if notModRR.Code != http.StatusNotModified {
+		t.Fatalf("If-None-Match status %d, want 304", notModRR.Code)
+	}
+	if notModRR.Body.Len() != 0 {
+		t.Fatalf("304 response body length %d, want 0", notModRR.Body.Len())
 	}
 	img, err := png.Decode(rr.Body)
 	if err != nil {
@@ -204,6 +219,11 @@ func (c *countingAggregate) ContentType() string { return "image/png" }
 func (c *countingAggregate) Render(ctx context.Context, req Request) (Result, error) {
 	*c.calls++
 	return c.Aggregate.Render(ctx, req)
+}
+
+func (c *countingAggregate) RenderGrid(ctx context.Context, req Request) (*CellGrid, error) {
+	*c.calls++
+	return c.Aggregate.RenderGrid(ctx, req)
 }
 
 func assertPixel(t *testing.T, img image.Image, x, y int, dose float64, alpha uint8) {
