@@ -378,6 +378,16 @@ func spanCacheKey(b Bounds) string {
 	return fmt.Sprintf("%.2f:%.2f:%.2f:%.2f", b.MinLat, b.MinLon, b.MaxLat, b.MaxLon)
 }
 
+// wideDateSpanAreaDeg2 is the bounding-box area (in square degrees) above which
+// PostgreSQL uses the 0.3 ms GIST-EXISTS + idx_markers_zoom_date fast path
+// instead of scanning millions of heap rows across a continent just to position
+// the date slider. Roughly corresponds to zoom <= 8.
+const wideDateSpanAreaDeg2 = 4.0
+
+func wideViewport(b Bounds) bool {
+	return (b.MaxLat-b.MinLat)*(b.MaxLon-b.MinLon) > wideDateSpanAreaDeg2
+}
+
 // DateSpan returns the date slider range for a viewport. It ignores any
 // date the user has already picked: on the marker map that range is taken
 // from every stored measurement in view, and the chosen filter is applied
@@ -395,22 +405,42 @@ func (a *Aggregate) DateSpan(ctx context.Context, bounds Bounds) (DateSpan, erro
 	}
 	a.spanMu.Unlock()
 
-	query, args := dateSpanQuery(a.DBType, bounds)
 	var span DateSpan
-	err := a.DB.WithWebRead(ctx, func(jobCtx context.Context, conn *sql.DB) error {
-		var min, max sql.NullInt64
-		if err := conn.QueryRowContext(jobCtx, query, args...).Scan(&min, &max); err != nil {
-			return fmt.Errorf("tiles: date span: %w", err)
+	if strings.EqualFold(a.DBType, "pgx") && wideViewport(bounds) {
+		query, args := dateSpanWidePGXQuery(bounds)
+		err := a.DB.WithWebRead(ctx, func(jobCtx context.Context, conn *sql.DB) error {
+			var exists bool
+			var min, max sql.NullInt64
+			if err := conn.QueryRowContext(jobCtx, query, args...).Scan(&exists, &min, &max); err != nil {
+				return fmt.Errorf("tiles: date span: %w", err)
+			}
+			if exists && min.Valid && max.Valid {
+				span.Min = min.Int64
+				span.Max = max.Int64
+				span.OK = true
+			}
+			return nil
+		})
+		if err != nil {
+			return DateSpan{}, err
 		}
-		if min.Valid && max.Valid {
-			span.Min = min.Int64
-			span.Max = max.Int64
-			span.OK = true
+	} else {
+		query, args := dateSpanQuery(a.DBType, bounds)
+		err := a.DB.WithWebRead(ctx, func(jobCtx context.Context, conn *sql.DB) error {
+			var min, max sql.NullInt64
+			if err := conn.QueryRowContext(jobCtx, query, args...).Scan(&min, &max); err != nil {
+				return fmt.Errorf("tiles: date span: %w", err)
+			}
+			if min.Valid && max.Valid {
+				span.Min = min.Int64
+				span.Max = max.Int64
+				span.OK = true
+			}
+			return nil
+		})
+		if err != nil {
+			return DateSpan{}, err
 		}
-		return nil
-	})
-	if err != nil {
-		return DateSpan{}, err
 	}
 
 	a.spanMu.Lock()
@@ -429,11 +459,26 @@ const pgxWebYExpr = `(0.5::float8 - LN(TAN(0.7853981633974483::float8 + LEAST(85
 
 // loadGridPGX pushes spatial lookup (PostGIS GIST) and 32x32 cell aggregation
 // into PostgreSQL so at most 1,024 rows cross the wire per tile.
+// It runs inside a read-only transaction with higher local work_mem and
+// enable_sort=off so dense PostGIS bitmaps stay exact (avoiding lossy heap-page
+// rechecks) and GROUP BY always uses a small in-memory HashAggregate instead of
+// spilling an external disk sort when row estimates are low.
 func (a *Aggregate) loadGridPGX(ctx context.Context, id TileID, bounds Bounds, from, to int64, speed string) (*CellGrid, error) {
 	query, args := gridQueryPGX(id, bounds, from, to, speed)
 	grid := NewCellGrid(64)
 	err := a.DB.WithWebRead(ctx, func(jobCtx context.Context, conn *sql.DB) error {
-		rows, err := conn.QueryContext(jobCtx, query, args...)
+		tx, err := conn.BeginTx(jobCtx, &sql.TxOptions{ReadOnly: true})
+		if err != nil {
+			return fmt.Errorf("tiles: begin grid tx: %w", err)
+		}
+		defer tx.Rollback()
+
+		// Best-effort per-transaction planner tuning; both GUCs are USERSET in
+		// PostgreSQL and reset automatically on rollback/commit.
+		_, _ = tx.ExecContext(jobCtx, `SET LOCAL work_mem = '64MB'`)
+		_, _ = tx.ExecContext(jobCtx, `SET LOCAL enable_sort = off`)
+
+		rows, err := tx.QueryContext(jobCtx, query, args...)
 		if err != nil {
 			return fmt.Errorf("tiles: query grid: %w", err)
 		}
@@ -459,6 +504,30 @@ func (a *Aggregate) loadGridPGX(ctx context.Context, id TileID, bounds Bounds, f
 		return nil, err
 	}
 	return grid, nil
+}
+
+// appendDateFilterPGX adds optional date bounds for PostGIS spatial queries.
+// Wrapping date as (date + 0) keeps PostgreSQL from planning a catastrophic
+// BitmapAnd(idx_markers_geom_gist, idx_markers_date) across tens of millions
+// of index entries under wide or generic-plan date ranges, while still allowing
+// idx_markers_date on narrow (<=7 day) continent-scale queries.
+func appendDateFilterPGX(q string, z int, from, to int64, ph func() string, args *[]any) string {
+	allowDateIndex := z <= 4 && from > 0 && to > 0 && (to-from) <= 7*86400
+	col := "(date + 0)"
+	if allowDateIndex {
+		col = "date"
+	}
+	if from > 0 {
+		p := ph()
+		(*args)[len(*args)-1] = from
+		q += " AND " + col + " >= " + p
+	}
+	if to > 0 {
+		p := ph()
+		(*args)[len(*args)-1] = to
+		q += " AND " + col + " <= " + p
+	}
+	return q
 }
 
 func gridQueryPGX(id TileID, b Bounds, from, to int64, speed string) (string, []any) {
@@ -499,17 +568,8 @@ WHERE zoom = $1
   AND geom && ST_MakeEnvelope($2, $3, $4, $5, 4326)
   AND doserate IS NOT NULL`, pgxWebYExpr)
 
-	if from > 0 {
-		p := ph()
-		args[len(args)-1] = from
-		q += " AND date >= " + p
-	}
-	if to > 0 {
-		p := ph()
-		args[len(args)-1] = to
-		q += " AND date <= " + p
-	}
-	q = appendSpeed(q, cleanSpeed(speed), ph, &args)
+	q = appendDateFilterPGX(q, id.Z, from, to, ph, &args)
+	q = appendSpeed(q, cleanSpeed(speed), true, ph, &args)
 	q += " GROUP BY 1, 2"
 	return q, args
 }
@@ -571,17 +631,8 @@ func probeQueriesPGX(z, cx, cy int, b Bounds, from, to int64, speed string) (win
   AND doserate IS NOT NULL
   AND FLOOR(LEAST($6, GREATEST(0.0::float8, (lon + 180.0::float8) / 360.0::float8 * $7)))::int = $8
   AND FLOOR(LEAST($6, GREATEST(0.0::float8, %s * $7)))::int = $9`, pgxWebYExpr)
-	if from > 0 {
-		p := ph()
-		args[len(args)-1] = from
-		where += " AND date >= " + p
-	}
-	if to > 0 {
-		p := ph()
-		args[len(args)-1] = to
-		where += " AND date <= " + p
-	}
-	where = appendSpeed(where, cleanSpeed(speed), ph, &args)
+	where = appendDateFilterPGX(where, z, from, to, ph, &args)
+	where = appendSpeed(where, cleanSpeed(speed), true, ph, &args)
 	winnerQ = `SELECT id, lat, lon, doserate, date, COALESCE(trackid, ''), COALESCE(has_spectrum, FALSE) FROM markers ` +
 		where + ` ORDER BY doserate DESC, date DESC, id ASC LIMIT 1`
 	statsQ = `SELECT COUNT(*), COUNT(DISTINCT NULLIF(trackid, '')), MAX(date) FROM markers ` + where
@@ -661,17 +712,38 @@ FROM markers
 WHERE zoom = %s AND lat BETWEEN %s AND %s AND lon BETWEEN %s AND %s`,
 			dose, track, spectrum, zoom, minLat, maxLat, minLon, maxLon)
 	}
-	if from > 0 {
-		p := ph()
-		args[len(args)-1] = from
-		q += " AND date >= " + p
+	if pgx {
+		q = appendDateFilterPGX(q, 13, from, to, ph, &args)
+	} else {
+		if from > 0 {
+			p := ph()
+			args[len(args)-1] = from
+			q += " AND date >= " + p
+		}
+		if to > 0 {
+			p := ph()
+			args[len(args)-1] = to
+			q += " AND date <= " + p
+		}
 	}
-	if to > 0 {
-		p := ph()
-		args[len(args)-1] = to
-		q += " AND date <= " + p
-	}
-	q = appendSpeed(q, cleanSpeed(speed), ph, &args)
+	q = appendSpeed(q, cleanSpeed(speed), pgx, ph, &args)
+	return q, args
+}
+
+// dateSpanWidePGXQuery answers DateSpan for large viewports in <1 ms by
+// checking whether any qualifying point exists in the viewport via the GIST
+// index and reading global min/max dates from idx_markers_zoom_date.
+func dateSpanWidePGXQuery(b Bounds) (string, []any) {
+	args := []any{b.MinLon, b.MinLat, b.MaxLon, b.MaxLat}
+	q := `SELECT
+  EXISTS (
+    SELECT 1 FROM markers
+    WHERE zoom = 0
+      AND geom && ST_MakeEnvelope($1, $2, $3, $4, 4326)
+      AND date IS NOT NULL AND (speed >= 0 OR speed IS NULL)
+  ),
+  (SELECT date FROM markers WHERE zoom = 0 AND date IS NOT NULL AND (speed >= 0 OR speed IS NULL) ORDER BY date ASC LIMIT 1),
+  (SELECT date FROM markers WHERE zoom = 0 AND date IS NOT NULL AND (speed >= 0 OR speed IS NULL) ORDER BY date DESC LIMIT 1)`
 	return q, args
 }
 
@@ -701,8 +773,13 @@ const (
 // appendSpeed keeps the rows the map's speed checkboxes would draw, merging
 // contiguous bands so the planner evaluates a single range instead of nested
 // COALESCE OR clauses. A missing speed counts as walking; negative speeds are
-// realtime sensors and stay excluded.
-func appendSpeed(q, token string, ph func() string, args *[]any) string {
+// realtime sensors and stay excluded. On PostgreSQL, non-plane range clauses
+// wrap speed as (speed + 0.0) to avoid BitmapAnd with idx_markers_speed.
+func appendSpeed(q, token string, pgx bool, ph func() string, args *[]any) string {
+	speedCol := "speed"
+	if pgx {
+		speedCol = "(speed + 0.0::float8)"
+	}
 	switch token {
 	case "all":
 		return q
@@ -717,7 +794,7 @@ func appendSpeed(q, token string, ph func() string, args *[]any) string {
 	case "ac":
 		lo := ph()
 		(*args)[len(*args)-1] = speedWalkMax
-		return q + fmt.Sprintf(" AND speed >= %s", lo)
+		return q + fmt.Sprintf(" AND %s >= %s", speedCol, lo)
 	case "w":
 		hi := ph()
 		(*args)[len(*args)-1] = speedWalkMax
@@ -726,7 +803,7 @@ func appendSpeed(q, token string, ph func() string, args *[]any) string {
 		lo, hi := ph(), ph()
 		(*args)[len(*args)-2] = speedWalkMax
 		(*args)[len(*args)-1] = speedPlaneMin
-		return q + fmt.Sprintf(" AND (speed >= %s AND speed < %s)", lo, hi)
+		return q + fmt.Sprintf(" AND (%s >= %s AND %s < %s)", speedCol, lo, speedCol, hi)
 	case "a":
 		lo := ph()
 		(*args)[len(*args)-1] = speedPlaneMin

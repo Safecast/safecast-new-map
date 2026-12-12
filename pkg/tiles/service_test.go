@@ -194,6 +194,41 @@ func TestEmptyParentQuadrantShortCircuitAndChildRollup(t *testing.T) {
 		t.Fatal("short-circuited empty child did not return static empty PNG")
 	}
 
+	// Deeper descendants inside unoccupied sub-blocks of parent (z+2 and z+5)
+	// must also short-circuit directly from the z=8 ancestor without hitting DB.
+	// parent has cell (2,2) occupied; at z+2 (shift=2, size=8), cell (2,2) is in
+	// sub-block (0,0), so sub-block (1,0) at z=10 is empty.
+	deepEmpty10 := TileID{Z: 10, X: parent.X*4 + 1, Y: parent.Y * 4}
+	if _, err := s.Render(context.Background(), "aggregate", Request{Tile: deepEmpty10, Speed: "cw"}); err != nil {
+		t.Fatal(err)
+	}
+	// At z+5 (shift=5, size=1), tile offset (3,2) maps to cell (3,2), which is empty.
+	deepEmpty13 := TileID{Z: 13, X: parent.X*32 + 3, Y: parent.Y*32 + 2}
+	if _, err := s.Render(context.Background(), "aggregate", Request{Tile: deepEmpty13, Speed: "cw"}); err != nil {
+		t.Fatal(err)
+	}
+	if proc.calls.Load() != 1 {
+		t.Fatalf("deep empty descendants hit backend: calls = %d, want 1", proc.calls.Load())
+	}
+	// Tile offset (2,2) at z+5 maps directly to occupied cell (2,2) -> must NOT short-circuit.
+	deepOccupied13 := TileID{Z: 13, X: parent.X*32 + 2, Y: parent.Y*32 + 2}
+	if !parentGrid.DescendantEmpty(parent, deepEmpty13) {
+		t.Fatal("expected DescendantEmpty true for empty cell (3,2) at z+5")
+	}
+	if parentGrid.DescendantEmpty(parent, deepOccupied13) {
+		t.Fatal("expected DescendantEmpty false for occupied cell (2,2) at z+5")
+	}
+	// Also test shift > 5: z=4 ancestor -> z=10 descendant (shift=6, extra=1).
+	coarse := TileID{Z: 4, X: 8, Y: 5}
+	coarseGrid := NewCellGrid(1)
+	coarseGrid.Set(10, 12, 0.3, 4)
+	if coarseGrid.DescendantEmpty(coarse, TileID{Z: 10, X: (coarse.X<<6) + 20, Y: (coarse.Y<<6) + 24}) {
+		t.Fatal("expected DescendantEmpty false for z+6 tile inside occupied cell (10,12)")
+	}
+	if !coarseGrid.DescendantEmpty(coarse, TileID{Z: 10, X: (coarse.X<<6) + 22, Y: (coarse.Y<<6) + 24}) {
+		t.Fatal("expected DescendantEmpty true for z+6 tile inside empty cell (11,12)")
+	}
+
 	// Now test 4-child rollup: populate all 4 children of a new parent at z=7.
 	rollParent := TileID{Z: 7, X: 10, Y: 10}
 	for q := 0; q < 4; q++ {

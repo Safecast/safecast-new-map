@@ -216,7 +216,10 @@ func NewDatabase(config Config) (*Database, error) {
 			maxConns = 16
 		}
 		if readOnly {
-			maxConns = 2
+			// Keep the read-only pool small on a shared live database, while
+			// leaving room for 3 concurrent tile renders plus 1 uncontended
+			// connection for sub-millisecond probes, date spans, and watermark checks.
+			maxConns = 4
 			log.Printf("PostgreSQL session is read-only; MaxOpenConns=%d", maxConns)
 		} else {
 			log.Printf("PostgreSQL connection pool tuned: MaxOpenConns=%d (4×%d CPU cores), idle_timeout=2m, lifetime=5m", maxConns, runtime.NumCPU())

@@ -87,6 +87,47 @@ func (g *CellGrid) QuadrantEmpty(qx, qy int) bool {
 	return true
 }
 
+// DescendantEmpty reports whether the sub-region of ancestor covered by
+// descendant has zero occupied cells. Because CellPixels divides TileSize by
+// 32 (2^5), an ancestor's 32x32 bitmask proves emptiness for every descendant
+// down to z+5 (sub-blocks of 16, 8, 4, 2, 1 cells) and beyond z+5 (where the
+// entire descendant tile lies inside a single ancestor cell).
+func (g *CellGrid) DescendantEmpty(ancestor, descendant TileID) bool {
+	if g == nil {
+		return false
+	}
+	if len(g.Entries) == 0 {
+		return true
+	}
+	if descendant.Z <= ancestor.Z {
+		return false
+	}
+	shift := uint(descendant.Z - ancestor.Z)
+	if (descendant.X>>shift) != ancestor.X || (descendant.Y>>shift) != ancestor.Y {
+		return false
+	}
+	if shift == 1 {
+		return g.QuadrantEmpty(descendant.X&1, descendant.Y&1)
+	}
+	if shift <= 5 {
+		size := cellsPerAxis >> shift
+		x0 := (descendant.X - (ancestor.X << shift)) * size
+		y0 := (descendant.Y - (ancestor.Y << shift)) * size
+		for ly := y0; ly < y0+size; ly++ {
+			for lx := x0; lx < x0+size; lx++ {
+				if g.Has(lx, ly) {
+					return false
+				}
+			}
+		}
+		return true
+	}
+	extra := shift - 5
+	lx := (descendant.X >> extra) - (ancestor.X << 5)
+	ly := (descendant.Y >> extra) - (ancestor.Y << 5)
+	return !g.Has(lx, ly)
+}
+
 // CellGridFromGrid extracts a compact CellGrid from a full binned Grid.
 func CellGridFromGrid(g Grid) *CellGrid {
 	out := NewCellGrid(64)

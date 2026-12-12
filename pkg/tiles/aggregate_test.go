@@ -327,6 +327,8 @@ func TestGridQueryPGXUsesGISTAndMergedSpeed(t *testing.T) {
 		"MAX(doserate)",
 		"COUNT(*)",
 		"GROUP BY 1, 2",
+		"(date + 0) >= $10",
+		"(date + 0) <= $11",
 		"((speed >= 0 AND speed < $12) OR speed IS NULL)",
 	} {
 		if !bytes.Contains([]byte(q), []byte(want)) {
@@ -338,6 +340,26 @@ func TestGridQueryPGXUsesGISTAndMergedSpeed(t *testing.T) {
 	}
 	if len(args) != 12 {
 		t.Fatalf("pgx grid args len = %d, want 12", len(args))
+	}
+
+	// Narrow <=7 day window at low zoom may still use idx_markers_date.
+	lowID := TileID{Z: 3, X: 4, Y: 2}
+	lowB, _ := TileBounds(lowID)
+	lowQ, _ := gridQueryPGX(lowID, lowB, 1_700_000_000, 1_700_086_400, "cw")
+	if !bytes.Contains([]byte(lowQ), []byte("AND date >= $10 AND date <= $11")) {
+		t.Fatalf("expected narrow low-zoom query to allow date index:\n%s", lowQ)
+	}
+
+	if wideViewport(b) {
+		t.Fatalf("z=12 tile bounds should not be treated as wide viewport: %+v", b)
+	}
+	if !wideViewport(lowB) {
+		t.Fatalf("z=3 tile bounds should be treated as wide viewport: %+v", lowB)
+	}
+
+	wq, wargs := dateSpanWidePGXQuery(lowB)
+	if !bytes.Contains([]byte(wq), []byte("EXISTS")) || !bytes.Contains([]byte(wq), []byte("ORDER BY date ASC LIMIT 1")) || len(wargs) != 4 {
+		t.Fatalf("dateSpanWidePGXQuery unexpected: %s (%v)", wq, wargs)
 	}
 
 	sq, sargs := dateSpanQuery("pgx", b)

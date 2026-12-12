@@ -10,10 +10,11 @@ import (
 )
 
 const (
-	maxConcurrentRenders = 4
-	renderTimeout        = 60 * time.Second
-	renderRetryDelay     = 250 * time.Millisecond
-	slowRenderLogFloor   = 500 * time.Millisecond
+	maxConcurrentRenders      = 6
+	readOnlyConcurrentRenders = 3
+	renderTimeout             = 60 * time.Second
+	renderRetryDelay          = 250 * time.Millisecond
+	slowRenderLogFloor        = 500 * time.Millisecond
 )
 
 // Service caches processor output and limits how many cold tiles generate at once.
@@ -33,11 +34,17 @@ func New(db *database.Database, dbType, cacheDir string) (*Service, error) {
 		return nil, err
 	}
 	agg := &Aggregate{DB: db, DBType: dbType}
+	limit := maxConcurrentRenders
+	if db != nil && db.ReadOnly {
+		// Leave one connection in the 4-connection read-only pool free for
+		// fast probes, date spans, and watermark checks.
+		limit = readOnlyConcurrentRenders
+	}
 	s := &Service{
 		cache: cache,
 		procs: map[string]Processor{agg.Name(): agg},
 		agg:   agg,
-		slots: make(chan struct{}, maxConcurrentRenders),
+		slots: make(chan struct{}, limit),
 	}
 	return s, nil
 }
@@ -172,20 +179,18 @@ func (s *Service) tryGridFastPath(name string, gp GridProcessor, req Request, ke
 		return Result{}, false
 	}
 
-	// Fast path 1: empty ancestor / empty parent quadrant short-circuit.
+	// Fast path 1: empty ancestor / empty ancestor sub-region short-circuit.
+	// Walks from immediate parent upward so a single cached coarse tile proves
+	// emptiness for every unpopulated descendant down to MaxOverviewZoom.
 	if req.Tile.Z > 0 {
 		cur := req.Tile
-		for depth := 0; cur.Z > 0; depth++ {
+		for cur.Z > 0 {
 			parent := TileID{Z: cur.Z - 1, X: cur.X >> 1, Y: cur.Y >> 1}
 			parentReq := req
 			parentReq.Tile = parent
 			parentKey := cacheKey(name, gp.Version(), parentReq)
 			if pg, ok := s.cache.GetGrid(parentKey); ok {
-				isEmpty := pg.Empty()
-				if !isEmpty && depth == 0 {
-					isEmpty = pg.QuadrantEmpty(req.Tile.X&1, req.Tile.Y&1)
-				}
-				if isEmpty {
+				if pg.DescendantEmpty(parent, req.Tile) {
 					empty := NewCellGrid(0)
 					body := EmptyTilePNG()
 					_ = s.cache.PutGrid(key, empty)
