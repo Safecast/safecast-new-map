@@ -6,39 +6,51 @@ import (
 )
 
 // flight collapses concurrent renders of the same cache key into one call.
-// The shared render runs in its own goroutine so an aborted HTTP request
-// cannot cancel or poison other callers waiting on the same tile.
+// The shared context stays alive as long as at least one caller is still
+// waiting, so one caller's abort cannot poison a peer, while abandoning a tile
+// completely (for example during rapid zoom/pan) cancels the DB query right away.
 type flight struct {
 	mu sync.Mutex
 	m  map[string]*flightCall
 }
 
 type flightCall struct {
-	done chan struct{}
-	val  Result
-	err  error
+	done    chan struct{}
+	cancel  context.CancelFunc
+	waiters int
+	val     Result
+	err     error
 }
 
-func (f *flight) Do(ctx context.Context, key string, fn func() (Result, error)) (Result, error) {
+func (f *flight) Do(ctx context.Context, key string, fn func(context.Context) (Result, error)) (Result, error) {
 	f.mu.Lock()
 	if f.m == nil {
 		f.m = make(map[string]*flightCall)
 	}
 	c, ok := f.m[key]
 	if !ok {
-		c = &flightCall{done: make(chan struct{})}
+		runCtx, cancel := context.WithCancel(context.Background())
+		c = &flightCall{
+			done:    make(chan struct{}),
+			cancel:  cancel,
+			waiters: 1,
+		}
 		f.m[key] = c
 		f.mu.Unlock()
 		go func() {
 			defer func() {
+				cancel()
 				f.mu.Lock()
-				delete(f.m, key)
+				if f.m[key] == c {
+					delete(f.m, key)
+				}
 				f.mu.Unlock()
 				close(c.done)
 			}()
-			c.val, c.err = fn()
+			c.val, c.err = fn(runCtx)
 		}()
 	} else {
+		c.waiters++
 		f.mu.Unlock()
 	}
 
@@ -46,6 +58,15 @@ func (f *flight) Do(ctx context.Context, key string, fn func() (Result, error)) 
 	case <-c.done:
 		return c.val, c.err
 	case <-ctx.Done():
+		f.mu.Lock()
+		c.waiters--
+		if c.waiters == 0 {
+			if f.m[key] == c {
+				delete(f.m, key)
+			}
+			c.cancel()
+		}
+		f.mu.Unlock()
 		return Result{}, ctx.Err()
 	}
 }

@@ -3,6 +3,7 @@ package tiles
 import (
 	"context"
 	"errors"
+	"log"
 	"time"
 
 	"safecast-new-map/pkg/database"
@@ -12,6 +13,7 @@ const (
 	maxConcurrentRenders = 4
 	renderTimeout        = 60 * time.Second
 	renderRetryDelay     = 250 * time.Millisecond
+	slowRenderLogFloor   = 500 * time.Millisecond
 )
 
 // Service caches processor output and limits how many cold tiles generate at once.
@@ -49,8 +51,9 @@ func (s *Service) RegisterProcessor(p Processor) {
 }
 
 // Render returns the cached tile, derives it from cached ancestor/child grids
-// when mathematically exact, or generates it once for this key on a detached
-// context so one caller's disconnect never poisons coalesced callers.
+// when mathematically exact, or generates it once for this key. The shared
+// render context stays alive while any caller is still waiting, and cancels
+// immediately once all callers abandon the tile (e.g. during rapid zooms).
 func (s *Service) Render(ctx context.Context, name string, req Request) (Result, error) {
 	p, ok := s.procs[name]
 	if !ok {
@@ -68,7 +71,7 @@ func (s *Service) Render(ctx context.Context, name string, req Request) (Result,
 		}
 	}
 
-	return s.flight.Do(ctx, key, func() (Result, error) {
+	return s.flight.Do(ctx, key, func(runCtx context.Context) (Result, error) {
 		if body, ok := s.cache.Get(key); ok {
 			return Result{Body: body, ContentType: p.ContentType()}, nil
 		}
@@ -78,7 +81,7 @@ func (s *Service) Render(ctx context.Context, name string, req Request) (Result,
 			}
 		}
 
-		renderCtx, cancel := context.WithTimeout(context.Background(), renderTimeout)
+		renderCtx, cancel := context.WithTimeout(runCtx, renderTimeout)
 		defer cancel()
 
 		select {
@@ -88,9 +91,18 @@ func (s *Service) Render(ctx context.Context, name string, req Request) (Result,
 		}
 		defer func() { <-s.slots }()
 
+		start := time.Now()
 		res, grid, err := s.renderWithRetry(renderCtx, p, gp, req)
 		if err != nil {
 			return s.staleOrError(key, p.ContentType(), err)
+		}
+		if elapsed := time.Since(start); elapsed >= slowRenderLogFloor {
+			cells := 0
+			if grid != nil {
+				cells = len(grid.Entries)
+			}
+			log.Printf("tiles: slow render %d/%d/%d speed=%s took=%s cells=%d",
+				req.Tile.Z, req.Tile.X, req.Tile.Y, req.Speed, elapsed.Round(time.Millisecond), cells)
 		}
 		if res.ContentType == "" {
 			res.ContentType = p.ContentType()
@@ -107,7 +119,13 @@ func (s *Service) Render(ctx context.Context, name string, req Request) (Result,
 
 func (s *Service) renderWithRetry(ctx context.Context, p Processor, gp GridProcessor, req Request) (Result, *CellGrid, error) {
 	res, grid, err := renderOnce(ctx, p, gp, req)
-	if err == nil || errors.Is(err, ErrUnknownProcessor) || ctx.Err() != nil {
+	// Never retry timeouts or caller cancellations — retrying a slow 45s query
+	// doubles DB load and starves subsequent tiles on small connection pools.
+	if err == nil ||
+		errors.Is(err, ErrUnknownProcessor) ||
+		errors.Is(err, context.Canceled) ||
+		errors.Is(err, context.DeadlineExceeded) ||
+		ctx.Err() != nil {
 		return res, grid, err
 	}
 	timer := time.NewTimer(renderRetryDelay)
@@ -137,6 +155,9 @@ func renderOnce(ctx context.Context, p Processor, gp GridProcessor, req Request)
 }
 
 func (s *Service) staleOrError(key, contentType string, err error) (Result, error) {
+	if errors.Is(err, context.Canceled) {
+		return Result{}, err
+	}
 	if staleBody, ok := s.cache.GetStale(key); ok {
 		return Result{Body: staleBody, ContentType: contentType, Stale: true}, nil
 	}

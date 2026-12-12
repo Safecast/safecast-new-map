@@ -14,7 +14,7 @@ import (
 )
 
 const (
-	spanCacheTTL     = 15 * time.Second
+	spanCacheTTL     = 60 * time.Second
 	spanCacheMaxSize = 256
 )
 
@@ -423,8 +423,9 @@ func (a *Aggregate) DateSpan(ctx context.Context, bounds Bounds) (DateSpan, erro
 }
 
 // pgxWebYExpr computes Web Mercator normalized Y in [0, 1] with a single TAN/LN
-// per row. Matches webY(lat) in xyz.go to float64 precision.
-const pgxWebYExpr = `(0.5 - LN(TAN(0.7853981633974483 + LEAST(85.0511287798066, GREATEST(-85.0511287798066, lat)) * 0.008726646259971648)) * 0.15915494309189535)`
+// per row using explicit float8 constants so PostgreSQL avoids per-row numeric
+// coercions. Matches webY(lat) in xyz.go to float64 precision.
+const pgxWebYExpr = `(0.5::float8 - LN(TAN(0.7853981633974483::float8 + LEAST(85.0511287798066::float8, GREATEST(-85.0511287798066::float8, lat)) * 0.008726646259971648::float8)) * 0.15915494309189535::float8)`
 
 // loadGridPGX pushes spatial lookup (PostGIS GIST) and 32x32 cell aggregation
 // into PostgreSQL so at most 1,024 rows cross the wire per tile.
@@ -461,37 +462,42 @@ func (a *Aggregate) loadGridPGX(ctx context.Context, id TileID, bounds Bounds, f
 }
 
 func gridQueryPGX(id TileID, b Bounds, from, to int64, speed string) (string, []any) {
-	n := float64(uint(TileSize) << uint(id.Z))
-	nMax := n - 1
+	// Multiply directly into global cell coordinates (cellsTotal = 32 << z)
+	// so PostgreSQL avoids an extra integer division per row.
+	cellsTotal := float64(uint(cellsPerAxis) << uint(id.Z))
+	cellsMax := cellsTotal - 1e-9
 	originX := id.X * cellsPerAxis
 	originY := id.Y * cellsPerAxis
 
 	args := []any{
-		0,        // $1 zoom
-		b.MinLon, // $2 minLon
-		b.MinLat, // $3 minLat
-		b.MaxLon, // $4 maxLon
-		b.MaxLat, // $5 maxLat
-		nMax,     // $6 n-1 clamp
-		n,        // $7 world pixels
-		originX,  // $8 tile origin cell X
-		originY,  // $9 tile origin cell Y
+		0,          // $1 zoom
+		b.MinLon,   // $2 minLon
+		b.MinLat,   // $3 minLat
+		b.MaxLon,   // $4 maxLon
+		b.MaxLat,   // $5 maxLat
+		cellsMax,   // $6 max cell coord clamp
+		cellsTotal, // $7 global cells per axis
+		originX,    // $8 tile origin cell X
+		originY,    // $9 tile origin cell Y
 	}
 	ph := func() string {
 		args = append(args, nil)
 		return fmt.Sprintf("$%d", len(args))
 	}
 
+	// Use ONLY geom && ST_MakeEnvelope(...) for spatial filtering — adding
+	// lat/lon range predicates alongside geom && causes PostgreSQL to plan a
+	// costly BitmapAnd across both idx_markers_geom_gist and idx_markers_zoom_bounds.
+	// PostGIS float4 bbox rounds outward, and Go skips any out-of-tile (lx, ly).
 	q := fmt.Sprintf(`SELECT
-  FLOOR(LEAST($6, GREATEST(0.0, (lon + 180.0) / 360.0 * $7)))::int / %d - $8 AS lx,
-  FLOOR(LEAST($6, GREATEST(0.0, %s * $7)))::int / %d - $9 AS ly,
+  FLOOR(LEAST($6, GREATEST(0.0::float8, (lon + 180.0::float8) / 360.0::float8 * $7)))::int - $8 AS lx,
+  FLOOR(LEAST($6, GREATEST(0.0::float8, %s * $7)))::int - $9 AS ly,
   MAX(doserate),
   COUNT(*)
 FROM markers
 WHERE zoom = $1
   AND geom && ST_MakeEnvelope($2, $3, $4, $5, 4326)
-  AND lat >= $3 AND lat <= $5 AND lon >= $2 AND lon <= $4
-  AND doserate IS NOT NULL`, CellPixels, pgxWebYExpr, CellPixels)
+  AND doserate IS NOT NULL`, pgxWebYExpr)
 
 	if from > 0 {
 		p := ph()
@@ -543,18 +549,18 @@ func (a *Aggregate) probePGX(ctx context.Context, z, cx, cy int, b Bounds, from,
 }
 
 func probeQueriesPGX(z, cx, cy int, b Bounds, from, to int64, speed string) (winnerQ, statsQ string, args []any) {
-	n := float64(uint(TileSize) << uint(z))
-	nMax := n - 1
+	cellsTotal := float64(uint(cellsPerAxis) << uint(z))
+	cellsMax := cellsTotal - 1e-9
 	args = []any{
-		0,        // $1 zoom
-		b.MinLon, // $2 minLon
-		b.MinLat, // $3 minLat
-		b.MaxLon, // $4 maxLon
-		b.MaxLat, // $5 maxLat
-		nMax,     // $6 n-1 clamp
-		n,        // $7 world pixels
-		cx,       // $8 global cell X
-		cy,       // $9 global cell Y
+		0,          // $1 zoom
+		b.MinLon,   // $2 minLon
+		b.MinLat,   // $3 minLat
+		b.MaxLon,   // $4 maxLon
+		b.MaxLat,   // $5 maxLat
+		cellsMax,   // $6 max cell coord clamp
+		cellsTotal, // $7 global cells per axis
+		cx,         // $8 global cell X
+		cy,         // $9 global cell Y
 	}
 	ph := func() string {
 		args = append(args, nil)
@@ -562,10 +568,9 @@ func probeQueriesPGX(z, cx, cy int, b Bounds, from, to int64, speed string) (win
 	}
 	where := fmt.Sprintf(`WHERE zoom = $1
   AND geom && ST_MakeEnvelope($2, $3, $4, $5, 4326)
-  AND lat >= $3 AND lat <= $5 AND lon >= $2 AND lon <= $4
   AND doserate IS NOT NULL
-  AND FLOOR(LEAST($6, GREATEST(0.0, (lon + 180.0) / 360.0 * $7)))::int / %d = $8
-  AND FLOOR(LEAST($6, GREATEST(0.0, %s * $7)))::int / %d = $9`, CellPixels, pgxWebYExpr, CellPixels)
+  AND FLOOR(LEAST($6, GREATEST(0.0::float8, (lon + 180.0::float8) / 360.0::float8 * $7)))::int = $8
+  AND FLOOR(LEAST($6, GREATEST(0.0::float8, %s * $7)))::int = $9`, pgxWebYExpr)
 	if from > 0 {
 		p := ph()
 		args[len(args)-1] = from
@@ -641,8 +646,8 @@ func pointQuery(dbType string, b Bounds, from, to int64, speed string) (string, 
 		args[4] = b.MaxLat
 		q = fmt.Sprintf(`SELECT id, lat, lon, %s, date, COALESCE(%s, ''), %s
 FROM markers
-WHERE zoom = %s AND geom && ST_MakeEnvelope(%s, %s, %s, %s, 4326) AND lat >= %s AND lat <= %s AND lon >= %s AND lon <= %s`,
-			dose, track, spectrum, zoom, minLon, minLat, maxLon, maxLat, minLat, maxLat, minLon, maxLon)
+WHERE zoom = %s AND geom && ST_MakeEnvelope(%s, %s, %s, %s, 4326)`,
+			dose, track, spectrum, zoom, minLon, minLat, maxLon, maxLat)
 	} else {
 		zoom := ph()
 		minLat, maxLat, minLon, maxLon := ph(), ph(), ph(), ph()
@@ -677,7 +682,6 @@ func dateSpanQuery(dbType string, b Bounds) (string, []any) {
 		args := []any{0, b.MinLon, b.MinLat, b.MaxLon, b.MaxLat}
 		q := `SELECT MIN(date), MAX(date) FROM markers
 WHERE zoom = $1 AND geom && ST_MakeEnvelope($2, $3, $4, $5, 4326)
-AND lat >= $3 AND lat <= $5 AND lon >= $2 AND lon <= $4
 AND date IS NOT NULL AND (speed >= 0 OR speed IS NULL)`
 		return q, args
 	}

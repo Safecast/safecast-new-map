@@ -333,6 +333,9 @@ func TestGridQueryPGXUsesGISTAndMergedSpeed(t *testing.T) {
 			t.Fatalf("pgx grid query missing %q:\n%s", want, q)
 		}
 	}
+	if bytes.Contains([]byte(q), []byte("lat >=")) || bytes.Contains([]byte(q), []byte("lon >=")) {
+		t.Fatalf("pgx grid query must not mix lat/lon range predicates with geom && (causes BitmapAnd):\n%s", q)
+	}
 	if len(args) != 12 {
 		t.Fatalf("pgx grid args len = %d, want 12", len(args))
 	}

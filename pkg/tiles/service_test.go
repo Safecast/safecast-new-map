@@ -2,6 +2,7 @@ package tiles
 
 import (
 	"context"
+	"errors"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -258,6 +259,52 @@ func TestSingleflightCallerCancelDoesNotPoisonPeer(t *testing.T) {
 	}
 }
 
+func TestSingleflightCancelsImmediatelyWhenAllCallersAbort(t *testing.T) {
+	cache, err := OpenCache(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	canceled := make(chan struct{}, 1)
+	proc := &cancelAwareProc{canceled: canceled}
+	s := &Service{
+		cache: cache,
+		procs: map[string]Processor{proc.Name(): proc},
+		slots: make(chan struct{}, maxConcurrentRenders),
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() {
+		_, err := s.Render(ctx, "aggregate", Request{Tile: TileID{Z: 7, X: 2, Y: 3}})
+		done <- err
+	}()
+	time.Sleep(15 * time.Millisecond)
+	cancel()
+	if err := <-done; err != context.Canceled {
+		t.Fatalf("caller err = %v, want context.Canceled", err)
+	}
+	select {
+	case <-canceled:
+	case <-time.After(500 * time.Millisecond):
+		t.Fatal("abandoned singleflight render was not canceled after last caller left")
+	}
+}
+
+type cancelAwareProc struct {
+	canceled chan struct{}
+}
+
+func (c *cancelAwareProc) Name() string        { return "aggregate" }
+func (c *cancelAwareProc) ContentType() string { return "image/png" }
+func (c *cancelAwareProc) Version() string     { return "1" }
+func (c *cancelAwareProc) Render(ctx context.Context, req Request) (Result, error) {
+	<-ctx.Done()
+	select {
+	case c.canceled <- struct{}{}:
+	default:
+	}
+	return Result{}, ctx.Err()
+}
+
 type flakyProc struct {
 	failUntil int32
 	calls     atomic.Int32
@@ -269,7 +316,7 @@ func (f *flakyProc) Version() string     { return "1" }
 func (f *flakyProc) Render(ctx context.Context, req Request) (Result, error) {
 	n := f.calls.Add(1)
 	if n <= f.failUntil {
-		return Result{}, context.DeadlineExceeded
+		return Result{}, errors.New("transient connection reset")
 	}
 	return Result{Body: []byte("fresh-png"), ContentType: "image/png"}, nil
 }

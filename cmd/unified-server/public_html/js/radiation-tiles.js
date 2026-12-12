@@ -60,6 +60,7 @@
     var original = window.updateMarkers;
     var lastSpan = '';
     var spanToken = 0;
+    var spanAbort = null;
 
     // The date slider on the marker map is filled from the dates of the
     // measurements in view. Overview tiles replace that stream, so ask for
@@ -69,8 +70,14 @@
       var q = boundsQuery();
       if (q === lastSpan) return;
       lastSpan = q;
+      if (spanAbort) {
+        try { spanAbort.abort(); } catch (err) {}
+        spanAbort = null;
+      }
       var token = ++spanToken;
-      fetch('/tiles/aggregate/span?' + q).then(function (r) { return r.ok ? r.json() : null; }).then(function (span) {
+      var ctrl = typeof AbortController === 'function' ? new AbortController() : null;
+      spanAbort = ctrl;
+      fetch('/tiles/aggregate/span?' + q, ctrl ? { signal: ctrl.signal } : undefined).then(function (r) { return r.ok ? r.json() : null; }).then(function (span) {
         if (token !== spanToken || !tilesWanted()) return;
         if (!span || !span.ok) {
           syncDateSliderToMarkerRange({ hasHistoricalMarkers: false });
@@ -171,6 +178,10 @@
       if (map.hasLayer(sparse)) {
         sparse.clearLayers();
         map.removeLayer(sparse);
+      }
+      if (spanAbort) {
+        try { spanAbort.abort(); } catch (err) {}
+        spanAbort = null;
       }
       lastSpan = '';
     }

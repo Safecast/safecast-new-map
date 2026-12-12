@@ -12,7 +12,11 @@ import (
 const (
 	// DefaultWatchInterval is how often the background watcher probes for
 	// external writes on a shared database.
-	DefaultWatchInterval = 10 * time.Second
+	DefaultWatchInterval = 30 * time.Second
+
+	// watcherProbeTimeout bounds metadata polls so a busy database never lets
+	// background probes queue behind tile renders.
+	watcherProbeTimeout = 5 * time.Second
 
 	// maxSurgicalRowGap bounds how many newly inserted IDs the watcher inspects
 	// for per-tile invalidation before falling back to a full cache clear.
@@ -20,9 +24,9 @@ const (
 )
 
 // StartWatcher runs a lightweight background loop that keeps cached overview
-// tiles fresh when external processes insert, update, or delete rows in the
-// shared database. It performs only O(1) metadata probes when idle and never
-// backfills the table.
+// tiles fresh when external processes insert or delete rows in the shared
+// database. It performs only O(1) metadata probes when idle and never
+// backfills the table or wipes existing warm tiles on startup.
 func (s *Service) StartWatcher(ctx context.Context, interval time.Duration) {
 	if s == nil || s.agg == nil || s.agg.DB == nil || s.cache == nil {
 		return
@@ -34,6 +38,15 @@ func (s *Service) StartWatcher(ctx context.Context, interval time.Duration) {
 		interval = DefaultWatchInterval
 	}
 	go func() {
+		// Delay the first tick briefly so initial page-load tiles get the
+		// database connection pool uncontended.
+		initTimer := time.NewTimer(3 * time.Second)
+		select {
+		case <-ctx.Done():
+			initTimer.Stop()
+			return
+		case <-initTimer.C:
+		}
 		if err := s.SyncOnce(ctx); err != nil && ctx.Err() == nil {
 			log.Printf("tiles: initial watermark sync: %v", err)
 		}
@@ -53,35 +66,34 @@ func (s *Service) StartWatcher(ctx context.Context, interval time.Duration) {
 }
 
 // SyncOnce checks the database watermark once and invalidates only the tiles
-// affected by external inserts (or clears the cache on external deletes/updates).
+// affected by external inserts (or clears the cache on external deletes).
 func (s *Service) SyncOnce(ctx context.Context) error {
 	if s == nil || s.agg == nil || s.agg.DB == nil || s.cache == nil {
 		return nil
 	}
-	cur, err := s.readWatermark(ctx)
+	probeCtx, cancel := context.WithTimeout(ctx, watcherProbeTimeout)
+	defer cancel()
+
+	cur, err := s.readWatermark(probeCtx)
 	if err != nil {
 		return err
 	}
 	prev, hasPrev := s.cache.LoadWatermark()
 	if !hasPrev {
-		// Disk tiles from before watermark tracking cannot be verified against
-		// external writes, so clear them once and establish a clean baseline.
-		if s.cache.DiskCount() > 0 {
-			if err := s.InvalidateAll(); err != nil {
-				return err
-			}
-		}
+		// Record the baseline without wiping existing warm disk tiles.
 		return s.cache.SaveWatermark(cur)
 	}
-	if cur == prev {
+	if cur.MaxID == prev.MaxID && cur.Deletes == prev.Deletes && cur.Tracks == prev.Tracks {
 		return nil
 	}
 
-	deletedOrUpdated := cur.Deletes != prev.Deletes ||
-		cur.Updates != prev.Updates ||
+	// Ignore n_tup_upd: live PostgreSQL servers run millions of metadata updates
+	// (such as country backfill and has_spectrum flags) that do not change
+	// overview dose colors or counts.
+	deleted := cur.Deletes > prev.Deletes ||
 		cur.MaxID < prev.MaxID ||
 		cur.Tracks < prev.Tracks
-	if deletedOrUpdated {
+	if deleted {
 		if err := s.InvalidateAll(); err != nil {
 			return err
 		}
@@ -116,13 +128,12 @@ func (s *Service) readWatermark(ctx context.Context) (Watermark, error) {
 			return fmt.Errorf("tiles: read max marker id: %w", err)
 		}
 		if isPGX {
-			var dels, upds int64
+			var dels int64
 			err := conn.QueryRowContext(jobCtx,
-				`SELECT COALESCE(n_tup_del, 0), COALESCE(n_tup_upd, 0) FROM pg_stat_user_tables WHERE relname = 'markers'`,
-			).Scan(&dels, &upds)
+				`SELECT COALESCE(n_tup_del, 0) FROM pg_stat_user_tables WHERE relname = 'markers'`,
+			).Scan(&dels)
 			if err == nil {
 				w.Deletes = dels
-				w.Updates = upds
 				return nil
 			}
 		}
@@ -147,8 +158,8 @@ func (s *Service) touchedTiles(ctx context.Context, afterID, upToID int64) ([]Ti
 		if isPGX {
 			n := float64(uint(1) << uint(MaxOverviewZoom))
 			q := fmt.Sprintf(`SELECT DISTINCT
-  FLOOR(LEAST($3, GREATEST(0.0, (lon + 180.0) / 360.0 * $4)))::int AS tx,
-  FLOOR(LEAST($3, GREATEST(0.0, %s * $4)))::int AS ty
+  FLOOR(LEAST($3, GREATEST(0.0::float8, (lon + 180.0::float8) / 360.0::float8 * $4)))::int AS tx,
+  FLOOR(LEAST($3, GREATEST(0.0::float8, %s * $4)))::int AS ty
 FROM markers
 WHERE id > $1 AND id <= $2 AND zoom = 0
   AND lat IS NOT NULL AND lon IS NOT NULL`, pgxWebYExpr)
