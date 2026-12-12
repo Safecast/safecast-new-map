@@ -657,6 +657,8 @@ func main() {
 				return "", 0, fmt.Errorf("process bGeigie file: %w", err)
 			}
 
+			saveOriginal(finalTrackID, filename, fileContent)
+
 			// Count markers for this track by querying the database
 			countQuery := "SELECT COUNT(*) FROM markers WHERE trackID = ?"
 			if dbType == "pgx" || dbType == "postgres" || dbType == "duckdb" {
