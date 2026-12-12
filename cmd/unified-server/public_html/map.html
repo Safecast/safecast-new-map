@@ -5431,6 +5431,28 @@ function createDateRangeSlider(){
       </div>`;
   }
 
+  // Ground elevation cache keyed on a ~50 m grid; AGL = altitude - terrain.
+  const groundElevCache = new Map();
+  function loadAboveGround(elId, marker) {
+    const key = Math.round(marker.lat / 0.0005) + ',' + Math.round(marker.lon / 0.0005);
+    if (!groundElevCache.has(key)) {
+      groundElevCache.set(key, fetch('/api/elevation?lat=' + marker.lat + '&lon=' + marker.lon)
+        .then(r => r.ok ? r.json() : Promise.reject())
+        .then(d => d.elevation)
+        .catch(() => { groundElevCache.delete(key); return null; }));
+    }
+    groundElevCache.get(key).then(function (ground) {
+      // Popup HTML is inserted after this returns, so look the node up lazily.
+      setTimeout(function () {
+        const el = document.querySelector('#' + elId + ' .agl-val');
+        if (!el) return;
+        if (typeof ground !== 'number') { el.parentNode.style.display = 'none'; return; }
+        const agl = marker.altitude - ground;
+        el.textContent = (agl < 0 ? '≈ 0' : '≈ ' + Math.round(agl)) + ' m';
+      }, 0);
+    });
+  }
+
   function buildMarkerContent(marker) {
     if (marker.speed < 0) {
       return buildLiveMarkerPopup(marker);
@@ -5470,6 +5492,12 @@ function createDateRangeSlider(){
     const metaBits = [];
     if (dateText) metaBits.push(`<div><strong>Date:</strong> ${escapeHtml(dateText)}</div>`);
     metaBits.push(`<div><strong>${translate('speed')}:</strong> ${speedText}</div>`);
+    if (typeof marker.altitude === 'number' && isFinite(marker.altitude) && marker.altitude !== 0) {
+      const aglId = 'agl-' + String(markerId || '').replace(/\W/g, '') + '-' + Math.random().toString(36).slice(2, 7);
+      metaBits.push(`<div><strong>Altitude:</strong> ${Math.round(marker.altitude)} m</div>`);
+      metaBits.push(`<div id="${aglId}"><strong>Above ground:</strong> <span class="agl-val">…</span></div>`);
+      loadAboveGround(aglId, marker);
+    }
     const trackInfo = getTrackInfoHtml(marker.trackID);
     if (trackInfo) metaBits.push(trackInfo);
 

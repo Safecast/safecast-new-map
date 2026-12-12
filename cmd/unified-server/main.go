@@ -1232,6 +1232,7 @@ func main() {
 	// Geocoding proxy — lets the browser search for places without hitting
 	// Nominatim directly (browsers cannot set User-Agent in fetch()).
 	http.DefaultServeMux.HandleFunc("/api/geocode", handleGeocode)
+	http.DefaultServeMux.HandleFunc("/api/elevation", handleElevation)
 
 	// OGC API - Features (WFS) endpoint for QGIS / GIS clients.
 	http.DefaultServeMux.HandleFunc(ogcBase, restHandler.handleOGCAPI)
