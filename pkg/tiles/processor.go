@@ -54,6 +54,16 @@ type GridProcessor interface {
 	EncodeGrid(g *CellGrid) ([]byte, error)
 }
 
+// PyramidProcessor is an optional interface for processors that can populate
+// all tiles for zoom levels 0..PyramidZoom() in a single sequential pass when
+// zoomed out to country/continent/world scale. Returning a negative
+// PyramidZoom disables pyramid builds for that backend.
+type PyramidProcessor interface {
+	GridProcessor
+	PyramidZoom() int
+	RenderPyramid(ctx context.Context, from, to int64, speed string) (map[TileID]*CellGrid, error)
+}
+
 // QuantizeFrom snaps a timestamp to the start of its UTC day.
 // Zero stays zero, which means "no lower bound".
 func QuantizeFrom(unix int64) int64 {

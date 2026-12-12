@@ -70,3 +70,40 @@ func (f *flight) Do(ctx context.Context, key string, fn func(context.Context) (R
 		return Result{}, ctx.Err()
 	}
 }
+
+// DoDetached collapses concurrent calls on key like Do, but lets the shared
+// work run to completion (bounded by fn's own timeout) even if individual
+// callers cancel mid-flight. Used for whole-world pyramid builds so zooming
+// between z=4 and z=3 does not discard and restart a sequential table scan.
+func (f *flight) DoDetached(ctx context.Context, key string, fn func(context.Context) (Result, error)) (Result, error) {
+	f.mu.Lock()
+	if f.m == nil {
+		f.m = make(map[string]*flightCall)
+	}
+	c, ok := f.m[key]
+	if !ok {
+		c = &flightCall{done: make(chan struct{})}
+		f.m[key] = c
+		f.mu.Unlock()
+		go func() {
+			defer func() {
+				f.mu.Lock()
+				if f.m[key] == c {
+					delete(f.m, key)
+				}
+				f.mu.Unlock()
+				close(c.done)
+			}()
+			c.val, c.err = fn(context.Background())
+		}()
+	} else {
+		f.mu.Unlock()
+	}
+
+	select {
+	case <-c.done:
+		return c.val, c.err
+	case <-ctx.Done():
+		return Result{}, ctx.Err()
+	}
+}
