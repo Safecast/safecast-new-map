@@ -9,6 +9,7 @@ const (
 	ToolSearchArea             ToolKey = "search_area"
 	ToolListTracks             ToolKey = "list_tracks"
 	ToolGetTrack               ToolKey = "get_track"
+	ToolGetTrackOriginal       ToolKey = "get_track_original"
 	ToolDeviceHistory          ToolKey = "device_history"
 	ToolGetSpectrum            ToolKey = "get_spectrum"
 	ToolListSpectra            ToolKey = "list_spectra"
@@ -31,6 +32,7 @@ var defaultToolOrder = []ToolKey{
 	ToolSearchArea,
 	ToolListTracks,
 	ToolGetTrack,
+	ToolGetTrackOriginal,
 	ToolDeviceHistory,
 	ToolGetSpectrum,
 	ToolListSpectra,
