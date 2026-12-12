@@ -248,6 +248,7 @@ func uploadHandler(w http.ResponseWriter, r *http.Request) {
 			content:  content,
 		})
 		logT(trackID, "Upload", "file received: %s (%d bytes)", fh.Filename, len(content))
+		saveOriginal(trackID, fh.Filename, content)
 	}
 
 	// Get client IP for upload tracking
