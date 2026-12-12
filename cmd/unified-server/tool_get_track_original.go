@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"log"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -33,9 +34,12 @@ func handleGetTrackOriginal(ctx context.Context, req mcp.CallToolRequest) (*mcp.
 		return mcp.NewToolResultError("offset must be >= 0 and max_bytes between 1 and 500000"), nil
 	}
 
-	meta, _ := queryRow(ctx, `SELECT filename, file_type, source, source_id, COALESCE(source_url,'') AS source_url,
-		file_size, to_timestamp(created_at) AS uploaded_at FROM uploads WHERE track_id = $1 ORDER BY id LIMIT 1`, trackID)
+	meta, merr := queryRow(ctx, `SELECT filename, file_type, source, source_id, COALESCE(source_url,'') AS source_url,
+		file_size, created_at AS uploaded_at FROM uploads WHERE track_id = $1 ORDER BY id LIMIT 1`, trackID)
 
+	if merr != nil {
+		log.Printf("[get_track_original] uploads lookup %s: %v", trackID, merr)
+	}
 	var name, origin string
 	var data []byte
 	if dir := strings.TrimSpace(*originalsDir); dir != "" {
