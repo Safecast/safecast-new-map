@@ -123,6 +123,21 @@ Get specific track data.
 }
 ```
 
+#### `get_track_original`
+
+Return the original, unparsed log file a track was created from (for bGeigie logs: the raw `$BNRDD`/`$BNXRDD` lines with their metadata). Served from Simple Map's originals archive (files uploaded or fetched since Dec 2026, also cloned to S3 under `uploads/simplemap/source/<trackID>/`), or, for api.safecast.org imports, from the original import file in `uploads.source_url`. Large files are chunked.
+
+**Parameters:**
+```json
+{
+  "track_id": "8iHzSy",
+  "offset": 0,        // Optional: byte offset (default 0)
+  "max_bytes": 100000 // Optional: default 100000, max 500000
+}
+```
+
+**Returns:** `content`, `filename`, `origin` (`simplemap-archive` or `source_url`), `total_bytes`, `returned`, `truncated`, `next_offset` (when truncated), `upload` (file type, source, source ID/URL, size, upload time), `map_url`. Errors with "no original file found" if none exists.
+
 #### `search_tracks_by_location`
 
 Search tracks by geographic location.
