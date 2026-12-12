@@ -656,6 +656,8 @@ func RegisterMCP() {
 			mcpServer.AddTool(listTracksToolDef, instrumentMCP("list_tracks", handleListTracks))
 		case mcpserver.ToolGetTrack:
 			mcpServer.AddTool(getTrackToolDef, instrumentMCP("get_track", handleGetTrack))
+		case mcpserver.ToolGetTrackOriginal:
+			mcpServer.AddTool(getTrackOriginalToolDef, instrumentMCP("get_track_original", handleGetTrackOriginal))
 		case mcpserver.ToolDeviceHistory:
 			mcpServer.AddTool(deviceHistoryToolDef, instrumentMCP("device_history", handleDeviceHistory))
 		case mcpserver.ToolGetSpectrum:
