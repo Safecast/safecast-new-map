@@ -81,6 +81,21 @@
       ],
       "output_hints": "以表格形式呈现测量数据，包含剂量率、位置和时间戳。"
     },
+    "get_track_original": {
+      "description": "Return the original unparsed log file (raw bGeigie lines with metadata) a track was created from. Chunked via offset/max_bytes.",
+      "examples": [
+        {
+          "user_query": "Show me the original log file of track 8iHzSy",
+          "tool_call": {
+            "name": "get_track_original",
+            "arguments": {
+              "track_id": "8iHzSy"
+            }
+          }
+        }
+      ],
+      "output_hints": "Show the header/metadata lines first; if truncated, offer to continue from next_offset."
+    },
     "device_history": {
       "description": "获取特定移动监测设备的历史测量数据。",
       "description_en": "Get historical measurements from a specific mobile monitoring device.",

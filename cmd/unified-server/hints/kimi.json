@@ -76,6 +76,21 @@
       ],
       "output_hints": "Present measurements in a table with dose rates and locations."
     },
+    "get_track_original": {
+      "description": "Return the original unparsed log file (raw bGeigie lines with metadata) a track was created from. Chunked via offset/max_bytes.",
+      "examples": [
+        {
+          "user_query": "Show me the original log file of track 8iHzSy",
+          "tool_call": {
+            "name": "get_track_original",
+            "arguments": {
+              "track_id": "8iHzSy"
+            }
+          }
+        }
+      ],
+      "output_hints": "Show the header/metadata lines first; if truncated, offer to continue from next_offset."
+    },
     "device_history": {
       "description": "Get historical measurements from a specific device.",
       "examples": [
