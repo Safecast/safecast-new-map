@@ -37,6 +37,7 @@ func originalPath(dir, trackID, filename string) string {
 // (a numeric suffix is added instead). Failures are logged, not fatal: losing the
 // archive copy must not block the import itself.
 func saveOriginal(trackID, filename string, content []byte) {
+	go saveOriginalS3(trackID, filename, append([]byte(nil), content...))
 	dir := strings.TrimSpace(*originalsDir)
 	if dir == "" || len(content) == 0 {
 		return

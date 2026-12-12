@@ -24,3 +24,10 @@ func TestWriteOriginalKeepsBytesAndNeverOverwrites(t *testing.T) {
 		t.Fatalf("second copy missing: %v", err)
 	}
 }
+
+func TestOriginalS3Key(t *testing.T) {
+	got := originalS3Key("uploads/simplemap/source/", "8iHzSy", "a b.log")
+	if want := "uploads/simplemap/source/8iHzSy/a_b.log"; got != want {
+		t.Fatalf("got %s want %s", got, want)
+	}
+}
