@@ -3042,6 +3042,25 @@ const docTemplateunifiedapi = `{
                         "description": "Maximum number of results (1 to 10000)",
                         "name": "limit",
                         "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "default": 0,
+                        "description": "Results to skip, for pagination (see total_available / has_more)",
+                        "name": "offset",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Only measurements on/after this time (RFC3339 or YYYY-MM-DD, UTC; database mode only)",
+                        "name": "captured_after",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Only measurements before this time (RFC3339 or YYYY-MM-DD, UTC; database mode only)",
+                        "name": "captured_before",
+                        "in": "query"
                     }
                 ],
                 "responses": {
