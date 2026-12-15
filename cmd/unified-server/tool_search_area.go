@@ -35,6 +35,9 @@ var searchAreaToolDef = mcp.NewTool("search_area",
 		mcp.Min(1), mcp.Max(10000),
 		mcp.DefaultNumber(100),
 	),
+	mcp.WithNumber("offset",
+		mcp.Description("Number of results to skip, for pagination (use with limit; see total_available/has_more)"),
+	),
 	mcp.WithString("captured_after",
 		mcp.Description("Only measurements captured on/after this time (RFC3339 or YYYY-MM-DD, UTC)"),
 	),
@@ -77,6 +80,10 @@ func handleSearchArea(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallTo
 		return mcp.NewToolResultError(err.Error()), nil
 	}
 	limit := req.GetInt("limit", 100)
+	offset := req.GetInt("offset", 0)
+	if offset < 0 {
+		return mcp.NewToolResultError("offset must be >= 0"), nil
+	}
 
 	if minLat < -90 || minLat > 90 || maxLat < -90 || maxLat > 90 {
 		return mcp.NewToolResultError("Latitude must be between -90 and 90"), nil
@@ -104,12 +111,12 @@ func handleSearchArea(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallTo
 	}
 
 	if dbAvailable() {
-		return searchAreaDB(ctx, minLat, maxLat, minLon, maxLon, limit, after, before)
+		return searchAreaDB(ctx, minLat, maxLat, minLon, maxLon, limit, after, before, offset)
 	}
 	return searchAreaAPI(ctx, minLat, maxLat, minLon, maxLon, limit)
 }
 
-func searchAreaDB(ctx context.Context, minLat, maxLat, minLon, maxLon float64, limit int, after, before int64) (*mcp.CallToolResult, error) {
+func searchAreaDB(ctx context.Context, minLat, maxLat, minLon, maxLon float64, limit int, after, before int64, offset int) (*mcp.CallToolResult, error) {
 	query := `
 		SELECT m.id, m.doserate AS value, 'µSv/h' AS unit,
 			to_timestamp(m.date) AS captured_at,
@@ -123,10 +130,10 @@ func searchAreaDB(ctx context.Context, minLat, maxLat, minLon, maxLon float64, l
 		WHERE m.geom && ST_MakeEnvelope($1, $2, $3, $4, 4326)
 		  AND ($6::bigint = 0 OR m.date >= $6)
 		  AND ($7::bigint = 0 OR m.date < $7)
-		ORDER BY m.date DESC
-		LIMIT $5`
+		ORDER BY m.date DESC, m.id DESC
+		LIMIT $5 OFFSET $8`
 
-	rows, err := queryRows(ctx, query, minLon, minLat, maxLon, maxLat, limit, after, before)
+	rows, err := queryRows(ctx, query, minLon, minLat, maxLon, maxLat, limit, after, before, offset)
 	if err != nil {
 		return mcp.NewToolResultError(err.Error()), nil
 	}
@@ -180,6 +187,8 @@ func searchAreaDB(ctx context.Context, minLat, maxLat, minLon, maxLon float64, l
 
 	result := map[string]any{
 		"count":           len(measurements),
+		"offset":          offset,
+		"has_more":        offset+len(measurements) < total,
 		"total_available": total,
 		"source":          "database",
 		"bbox": map[string]any{
