@@ -6,6 +6,8 @@ import (
 	"time"
 
 	"github.com/mark3labs/mcp-go/mcp"
+
+	safecastrealtime "safecast-new-map/pkg/safecast-realtime"
 )
 
 var searchAreaToolDef = mcp.NewTool("search_area",
@@ -37,6 +39,9 @@ var searchAreaToolDef = mcp.NewTool("search_area",
 	),
 	mcp.WithNumber("offset",
 		mcp.Description("Number of results to skip, for pagination (use with limit; see total_available/has_more)"),
+	),
+	mcp.WithBoolean("include_fixed",
+		mcp.Description("Also return single measurements from fixed-location users on api.safecast.org (e.g. Marv21, Olav) in fixed_measurements; limit/offset apply to each list"),
 	),
 	mcp.WithString("captured_after",
 		mcp.Description("Only measurements captured on/after this time (RFC3339 or YYYY-MM-DD, UTC)"),
@@ -81,6 +86,7 @@ func handleSearchArea(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallTo
 	}
 	limit := req.GetInt("limit", 100)
 	offset := req.GetInt("offset", 0)
+	includeFixed := req.GetBool("include_fixed", false)
 	if offset < 0 {
 		return mcp.NewToolResultError("offset must be >= 0"), nil
 	}
@@ -111,12 +117,12 @@ func handleSearchArea(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallTo
 	}
 
 	if dbAvailable() {
-		return searchAreaDB(ctx, minLat, maxLat, minLon, maxLon, limit, after, before, offset)
+		return searchAreaDB(ctx, minLat, maxLat, minLon, maxLon, limit, after, before, offset, includeFixed)
 	}
 	return searchAreaAPI(ctx, minLat, maxLat, minLon, maxLon, limit)
 }
 
-func searchAreaDB(ctx context.Context, minLat, maxLat, minLon, maxLon float64, limit int, after, before int64, offset int) (*mcp.CallToolResult, error) {
+func searchAreaDB(ctx context.Context, minLat, maxLat, minLon, maxLon float64, limit int, after, before int64, offset int, includeFixed bool) (*mcp.CallToolResult, error) {
 	query := `
 		SELECT m.id, m.doserate AS value, 'µSv/h' AS unit,
 			to_timestamp(m.date) AS captured_at,
@@ -202,7 +208,77 @@ func searchAreaDB(ctx context.Context, minLat, maxLat, minLon, maxLon float64, l
 		"_ai_generated_note": "This data was retrieved by an AI assistant using Safecast tools. The interpretation and presentation of this data may be influenced by the AI system.",
 	}
 
+	if includeFixed {
+		fixed, fixedTotal, ferr := searchFixedMeasurements(ctx, minLat, maxLat, minLon, maxLon, limit, after, before, offset)
+		if ferr != nil {
+			result["fixed_error"] = ferr.Error()
+		} else {
+			result["fixed_measurements"] = fixed
+			result["fixed_total_available"] = fixedTotal
+			result["fixed_has_more"] = offset+len(fixed) < fixedTotal
+		}
+	}
+
 	return jsonResult(result)
+}
+
+// searchFixedMeasurements returns single measurements from fixed-location
+// api.safecast.org users (mirrored into realtime_measurements, transport
+// safecast-api-single), paged with the same limit/offset as bGeigie markers.
+func searchFixedMeasurements(ctx context.Context, minLat, maxLat, minLon, maxLon float64, limit int, after, before int64, offset int) ([]map[string]any, int, error) {
+	const where = `transport = 'safecast-api-single'
+		  AND lat BETWEEN $1 AND $2 AND lon BETWEEN $3 AND $4
+		  AND ($5::bigint = 0 OR measured_at >= $5)
+		  AND ($6::bigint = 0 OR measured_at < $6)`
+	rows, err := queryRows(ctx, `
+		SELECT device_id, device_name, value, unit, lat, lon, measured_at
+		FROM realtime_measurements
+		WHERE `+where+`
+		ORDER BY measured_at DESC, id DESC
+		LIMIT $7 OFFSET $8`, minLat, maxLat, minLon, maxLon, after, before, limit, offset)
+	if err != nil {
+		return nil, 0, err
+	}
+	total := 0
+	if cr, _ := queryRow(ctx, `SELECT count(*) AS total FROM realtime_measurements WHERE `+where, minLat, maxLat, minLon, maxLon, after, before); cr != nil {
+		switch v := cr["total"].(type) {
+		case int64:
+			total = int(v)
+		case float64:
+			total = int(v)
+		}
+	}
+	out := make([]map[string]any, 0, len(rows))
+	for _, r := range rows {
+		unit, _ := r["unit"].(string)
+		raw, _ := r["value"].(float64)
+		if f, ok := r["value"].(float32); ok {
+			raw = float64(f)
+		}
+		usv, _ := safecastrealtime.FromRealtime(raw, unit)
+		rawUnit := "CPM"
+		if unit == "usv" {
+			rawUnit = "µSv/h"
+		}
+		measuredAt, _ := toInt64(r["measured_at"])
+		devID, _ := r["device_id"].(string)
+		m := map[string]any{
+			"device_id":   devID,
+			"device_name": r["device_name"],
+			"source":      "single-measurement (api.safecast.org)",
+			"value":       usv,
+			"unit":        "µSv/h",
+			"raw_value":   raw,
+			"raw_unit":    rawUnit,
+			"captured_at": time.Unix(measuredAt, 0).UTC().Format(time.RFC3339),
+			"location":    map[string]any{"latitude": r["lat"], "longitude": r["lon"]},
+		}
+		if rawUnit == "CPM" {
+			m["note"] = "CPM converted with assumed LND 7317 calibration (334 CPM per µSv/h)"
+		}
+		out = append(out, m)
+	}
+	return out, total, nil
 }
 
 func searchAreaAPI(ctx context.Context, minLat, maxLat, minLon, maxLon float64, limit int) (*mcp.CallToolResult, error) {

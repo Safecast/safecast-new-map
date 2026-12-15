@@ -72,22 +72,21 @@ func StartFixed(ctx context.Context, cfg FixedConfig) {
 
 func (m *fixedMirror) run(ctx context.Context) {
 	m.cfg.Logf("[safecast-fixed] start: users=%d interval=%s since=%s", len(m.cfg.UserIDs), m.cfg.Interval, time.Unix(m.cutoff, 0).UTC().Format("2006-01-02"))
-	t := time.NewTicker(m.cfg.Interval)
-	defer t.Stop()
-	for {
-		for _, uid := range m.cfg.UserIDs {
-			if ctx.Err() != nil {
-				return
+	// One goroutine per user so a huge backfill (millions of rows) does not
+	// delay the small users.
+	for _, uid := range m.cfg.UserIDs {
+		go func(uid int64) {
+			for {
+				if err := m.syncUser(ctx, uid); err != nil && ctx.Err() == nil {
+					m.cfg.Logf("[safecast-fixed] user %d: %v", uid, err)
+				}
+				select {
+				case <-ctx.Done():
+					return
+				case <-time.After(m.cfg.Interval):
+				}
 			}
-			if err := m.syncUser(ctx, uid); err != nil {
-				m.cfg.Logf("[safecast-fixed] user %d: %v", uid, err)
-			}
-		}
-		select {
-		case <-ctx.Done():
-			return
-		case <-t.C:
-		}
+		}(uid)
 	}
 }
 
