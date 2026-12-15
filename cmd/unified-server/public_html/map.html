@@ -3389,6 +3389,7 @@ function approximateLocalTime(lat, lon) {
 
 function transportLabel(transport) {
   const key = (transport || '').toLowerCase();
+  if (key.includes('safecast-api')) return translate('live_marker_transport_api');
   if (key.includes('walk')) return translate('live_marker_transport_walk');
   if (key.includes('car') || key.includes('van')) return translate('live_marker_transport_car');
   if (key.includes('bike')) return translate('live_marker_transport_bike');
@@ -3398,6 +3399,7 @@ function transportLabel(transport) {
 
 function transportSentence(transport) {
   const key = (transport || '').toLowerCase();
+  if (key.includes('safecast-api')) return translate('live_marker_desc_transport_api');
   if (key.includes('walk')) return translate('live_marker_desc_transport_walk');
   if (key.includes('car') || key.includes('van')) return translate('live_marker_desc_transport_car');
   if (key.includes('bike')) return translate('live_marker_desc_transport_bike');

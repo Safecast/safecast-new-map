@@ -83,6 +83,8 @@ var safecastFetcherBatchSize = flag.Int("safecast-fetcher-batch-size", 10, "Maxi
 var safecastFetcherStartDate = flag.String("safecast-fetcher-start-date", "", "Only import files uploaded after this date (YYYY-MM-DD format, empty = no filter)")
 var safecastFetcherBackfill = flag.Bool("safecast-fetcher-backfill", false, "Backfill mode: import all matching records from start-date, ignoring what's already in database")
 var safecastFetcherNewestFirst = flag.Bool("safecast-fetcher-newest-first", false, "Fetch newest imports first instead of oldest first")
+var safecastFixedUsers = flag.String("safecast-fixed-users", "", "Comma-separated api.safecast.org user IDs whose single (non-bGeigie) measurements are mirrored as realtime markers (pgx only)")
+var safecastFixedStartDate = flag.String("safecast-fixed-start-date", "", "Earliest date (YYYY-MM-DD) to backfill single-measurement history (empty = 1 year back)")
 var safecastFetcherForceStartDate = flag.Bool("safecast-fetcher-force-start-date", false, "Never override -safecast-fetcher-start-date with the latest imported date; use for one-off historical repair backfills")
 
 // Authentication flags
@@ -731,6 +733,22 @@ func main() {
 
 		log.Printf("safecast API fetcher enabled: interval=%s batch=%d start_date=%s backfill=%v newest_first=%v",
 			*safecastFetcherInterval, *safecastFetcherBatchSize, *safecastFetcherStartDate, *safecastFetcherBackfill, *safecastFetcherNewestFirst)
+	}
+
+	if ids := strings.TrimSpace(*safecastFixedUsers); ids != "" {
+		var uids []int64
+		for _, f := range strings.Split(ids, ",") {
+			if n, err := strconv.ParseInt(strings.TrimSpace(f), 10, 64); err == nil && n > 0 {
+				uids = append(uids, n)
+			}
+		}
+		safecastfetcher.StartFixed(context.Background(), safecastfetcher.FixedConfig{
+			DB:        db,
+			DBType:    *dbType,
+			UserIDs:   uids,
+			StartDate: *safecastFixedStartDate,
+			Logf:      log.Printf,
+		})
 	}
 
 	// Build a JSON archive tgz with all known exported tracks only when
