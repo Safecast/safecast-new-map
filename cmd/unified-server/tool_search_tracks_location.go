@@ -315,7 +315,6 @@ func searchTracksByLocationDB(ctx context.Context, country string, minLat, maxLa
 			track["username"] = internalUsername
 			track["uploader"] = map[string]any{
 				"username": internalUsername,
-				"email":    r["uploader_email"],
 			}
 		} else if username, ok := r["username"]; ok && username != nil && username != "" {
 			track["username"] = username
