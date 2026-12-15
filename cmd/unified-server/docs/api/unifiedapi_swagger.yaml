@@ -2173,6 +2173,21 @@ paths:
         in: query
         name: limit
         type: integer
+      - default: 0
+        description: Results to skip, for pagination (see total_available / has_more)
+        in: query
+        name: offset
+        type: integer
+      - description: Only measurements on/after this time (RFC3339 or YYYY-MM-DD,
+          UTC; database mode only)
+        in: query
+        name: captured_after
+        type: string
+      - description: Only measurements before this time (RFC3339 or YYYY-MM-DD, UTC;
+          database mode only)
+        in: query
+        name: captured_before
+        type: string
       produces:
       - application/json
       responses:
