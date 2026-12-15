@@ -16,4 +16,7 @@ func TestConvertFixed(t *testing.T) {
 	if _, ok = convertFixed(1, "x", apiMeasurement{Value: f(0), Unit: "cpm", CapturedAt: s("2026-12-15T14:36:02Z"), Latitude: f(1), Longitude: f(1)}); ok {
 		t.Fatal("zero value should be dropped")
 	}
+	if _, ok = convertFixed(1, "x", apiMeasurement{Value: f(1), Unit: "usv", CapturedAt: s("2030-03-15T17:55:35.000Z"), Latitude: f(1), Longitude: f(1)}); ok {
+		t.Fatal("future timestamp should be dropped")
+	}
 }
