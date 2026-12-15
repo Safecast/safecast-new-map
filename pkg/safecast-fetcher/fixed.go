@@ -129,6 +129,9 @@ func convertFixed(uid int64, name string, a apiMeasurement) (database.RealtimeMe
 	if err != nil {
 		return database.RealtimeMeasurement{}, false
 	}
+	if ts.Unix() > time.Now().Unix()+3600 {
+		return database.RealtimeMeasurement{}, false // device clock in the future
+	}
 	unit := strings.ToLower(strings.TrimSpace(a.Unit))
 	tube := ""
 	switch {
