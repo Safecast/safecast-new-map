@@ -16,6 +16,8 @@ import (
 // @Param       min_lon query  number  true  "Western boundary longitude (-180 to 180)"
 // @Param       max_lon query  number  true  "Eastern boundary longitude (-180 to 180)"
 // @Param       limit   query  integer false "Maximum number of results (1 to 10000)" default(100)
+// @Param       captured_after  query string false "Only measurements on/after this time (RFC3339 or YYYY-MM-DD, UTC; database mode only)"
+// @Param       captured_before query string false "Only measurements before this time (RFC3339 or YYYY-MM-DD, UTC; database mode only)"
 // @Success     200 {object} map[string]interface{} "Measurements with count, bbox, and source"
 // @Failure     400 {object} map[string]string "Invalid or missing parameters"
 // @Router      /area [get]
@@ -66,7 +68,7 @@ func (h *RESTHandler) handleArea(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	limit := 5
+	limit := 100
 	if s := q.Get("limit"); s != "" {
 		var err error
 		limit, err = strconv.Atoi(s)
@@ -75,12 +77,19 @@ func (h *RESTHandler) handleArea(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if limit > 10 {
-		limit = 10
+	after, err := parseCaptureTime(q.Get("captured_after"))
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "captured_after: "+err.Error())
+		return
+	}
+	before, err := parseCaptureTime(q.Get("captured_before"))
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "captured_before: "+err.Error())
+		return
 	}
 
 	if dbAvailable() {
-		result, err := searchAreaDB(r.Context(), minLat, maxLat, minLon, maxLon, limit)
+		result, err := searchAreaDB(r.Context(), minLat, maxLat, minLon, maxLon, limit, after, before)
 		serveMCPResult(w, result, err)
 	} else {
 		result, err := searchAreaAPI(r.Context(), minLat, maxLat, minLon, maxLon, limit)

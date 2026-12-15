@@ -138,7 +138,6 @@ func queryRadiationDB(ctx context.Context, lat, lon, radiusM float64, limit int)
 		if uploaderUsername, ok := r["uploader_username"]; ok && uploaderUsername != nil && uploaderUsername != "" {
 			measurement["uploader"] = map[string]any{
 				"username": uploaderUsername,
-				"email":    r["uploader_email"],
 			}
 		}
 

@@ -166,7 +166,6 @@ func deviceHistoryDB(ctx context.Context, deviceID string, days, limit int) (*mc
 		if uploaderUsername, ok := r["uploader_username"]; ok && uploaderUsername != nil && uploaderUsername != "" {
 			measurement["uploader"] = map[string]any{
 				"username": uploaderUsername,
-				"email":    r["uploader_email"],
 			}
 		}
 

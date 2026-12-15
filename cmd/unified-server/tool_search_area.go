@@ -2,6 +2,8 @@ package main
 
 import (
 	"context"
+	"fmt"
+	"time"
 
 	"github.com/mark3labs/mcp-go/mcp"
 )
@@ -33,8 +35,29 @@ var searchAreaToolDef = mcp.NewTool("search_area",
 		mcp.Min(1), mcp.Max(10000),
 		mcp.DefaultNumber(100),
 	),
+	mcp.WithString("captured_after",
+		mcp.Description("Only measurements captured on/after this time (RFC3339 or YYYY-MM-DD, UTC)"),
+	),
+	mcp.WithString("captured_before",
+		mcp.Description("Only measurements captured before this time (RFC3339 or YYYY-MM-DD, UTC)"),
+	),
 	mcp.WithReadOnlyHintAnnotation(true),
 )
+
+// parseCaptureTime parses RFC3339 or YYYY-MM-DD into unix seconds; empty -> 0.
+func parseCaptureTime(s string) (int64, error) {
+	if s == "" {
+		return 0, nil
+	}
+	if t, err := time.Parse(time.RFC3339, s); err == nil {
+		return t.Unix(), nil
+	}
+	t, err := time.Parse("2006-01-02", s)
+	if err != nil {
+		return 0, fmt.Errorf("invalid time %q: use RFC3339 or YYYY-MM-DD", s)
+	}
+	return t.Unix(), nil
+}
 
 func handleSearchArea(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 	minLat, err := req.RequireFloat("min_lat")
@@ -71,13 +94,22 @@ func handleSearchArea(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallTo
 		return mcp.NewToolResultError("Limit must be between 1 and 10000"), nil
 	}
 
+	after, err := parseCaptureTime(req.GetString("captured_after", ""))
+	if err != nil {
+		return mcp.NewToolResultError(err.Error()), nil
+	}
+	before, err := parseCaptureTime(req.GetString("captured_before", ""))
+	if err != nil {
+		return mcp.NewToolResultError(err.Error()), nil
+	}
+
 	if dbAvailable() {
-		return searchAreaDB(ctx, minLat, maxLat, minLon, maxLon, limit)
+		return searchAreaDB(ctx, minLat, maxLat, minLon, maxLon, limit, after, before)
 	}
 	return searchAreaAPI(ctx, minLat, maxLat, minLon, maxLon, limit)
 }
 
-func searchAreaDB(ctx context.Context, minLat, maxLat, minLon, maxLon float64, limit int) (*mcp.CallToolResult, error) {
+func searchAreaDB(ctx context.Context, minLat, maxLat, minLon, maxLon float64, limit int, after, before int64) (*mcp.CallToolResult, error) {
 	query := `
 		SELECT m.id, m.doserate AS value, 'µSv/h' AS unit,
 			to_timestamp(m.date) AS captured_at,
@@ -89,10 +121,12 @@ func searchAreaDB(ctx context.Context, minLat, maxLat, minLon, maxLon float64, l
 		LEFT JOIN uploads u ON u.track_id = m.trackid
 		LEFT JOIN users usr ON u.internal_user_id = usr.id::text
 		WHERE m.geom && ST_MakeEnvelope($1, $2, $3, $4, 4326)
+		  AND ($6::bigint = 0 OR m.date >= $6)
+		  AND ($7::bigint = 0 OR m.date < $7)
 		ORDER BY m.date DESC
 		LIMIT $5`
 
-	rows, err := queryRows(ctx, query, minLon, minLat, maxLon, maxLat, limit)
+	rows, err := queryRows(ctx, query, minLon, minLat, maxLon, maxLat, limit, after, before)
 	if err != nil {
 		return mcp.NewToolResultError(err.Error()), nil
 	}
@@ -100,8 +134,10 @@ func searchAreaDB(ctx context.Context, minLat, maxLat, minLon, maxLon float64, l
 	countRow, _ := queryRow(ctx, `
 		SELECT count(*) AS total
 		FROM markers m
-		WHERE m.geom && ST_MakeEnvelope($1, $2, $3, $4, 4326)`,
-		minLon, minLat, maxLon, maxLat)
+		WHERE m.geom && ST_MakeEnvelope($1, $2, $3, $4, 4326)
+		  AND ($5::bigint = 0 OR m.date >= $5)
+		  AND ($6::bigint = 0 OR m.date < $6)`,
+		minLon, minLat, maxLon, maxLat, after, before)
 	total := 0
 	if countRow != nil {
 		if t, ok := countRow["total"]; ok {
@@ -136,7 +172,6 @@ func searchAreaDB(ctx context.Context, minLat, maxLat, minLon, maxLon float64, l
 		if uploaderUsername, ok := r["uploader_username"]; ok && uploaderUsername != nil && uploaderUsername != "" {
 			measurement["uploader"] = map[string]any{
 				"username": uploaderUsername,
-				"email":    r["uploader_email"],
 			}
 		}
 

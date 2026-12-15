@@ -212,7 +212,6 @@ func listSpectraDB(ctx context.Context, hasBBox bool, minLat, maxLat, minLon, ma
 		if uploaderUsername, ok := r["uploader_username"]; ok && uploaderUsername != nil {
 			spec["uploader"] = map[string]any{
 				"username": uploaderUsername,
-				"email":    r["uploader_email"],
 			}
 		}
 

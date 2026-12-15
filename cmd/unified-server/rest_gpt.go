@@ -127,7 +127,7 @@ func (h *RESTHandler) handleGPTArea(w http.ResponseWriter, r *http.Request) {
 
 	var result *mcp.CallToolResult
 	if dbAvailable() {
-		result, _ = searchAreaDB(r.Context(), minLat, maxLat, minLon, maxLon, 5)
+		result, _ = searchAreaDB(r.Context(), minLat, maxLat, minLon, maxLon, 5, 0, 0)
 	} else {
 		result, _ = searchAreaAPI(r.Context(), minLat, maxLat, minLon, maxLon, 5)
 	}
