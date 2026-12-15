@@ -2178,6 +2178,12 @@ paths:
         in: query
         name: offset
         type: integer
+      - default: false
+        description: Also return single measurements of fixed-location api.safecast.org
+          users in fixed_measurements (limit/offset apply to each list)
+        in: query
+        name: include_fixed
+        type: boolean
       - description: Only measurements on/after this time (RFC3339 or YYYY-MM-DD,
           UTC; database mode only)
         in: query

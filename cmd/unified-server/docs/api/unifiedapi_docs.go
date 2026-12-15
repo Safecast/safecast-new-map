@@ -3051,6 +3051,13 @@ const docTemplateunifiedapi = `{
                         "in": "query"
                     },
                     {
+                        "type": "boolean",
+                        "default": false,
+                        "description": "Also return single measurements of fixed-location api.safecast.org users in fixed_measurements (limit/offset apply to each list)",
+                        "name": "include_fixed",
+                        "in": "query"
+                    },
+                    {
                         "type": "string",
                         "description": "Only measurements on/after this time (RFC3339 or YYYY-MM-DD, UTC; database mode only)",
                         "name": "captured_after",
