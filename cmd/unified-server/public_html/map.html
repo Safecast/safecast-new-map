@@ -3771,6 +3771,10 @@ var currentTrackSourceURL = null;
 var currentTrackIDs = null;  // For multiple tracks view
 var lastViewportKey = null;
 var lastLoadedMarkerZoom = null;
+// From this zoom on, a padded area around the view is loaded and panning keeps
+// the markers already drawn instead of clearing and redrawing them.
+const PAN_KEEP_ZOOM = 10;
+var loadedArea = null;  // L.LatLngBounds covered by the current markers
 var lastFilterState = null;  // Track filter state to detect changes
 
 /* ===== WEB WORKER FOR JSON PARSING ===== */
@@ -5706,6 +5710,16 @@ function closeMarkerStreams() {
   window.markerStreamSources = [];
 }
 
+function removeRenderedMarker(key) {
+  const marker = circleMarkers[key];
+  if (!marker) return;
+  const latlng = marker.getLatLng();
+  markerQuadTree.remove({ id: key, lat: latlng.lat, lon: latlng.lng });
+  map.removeLayer(marker);
+  markerPool.release(marker);
+  delete circleMarkers[key];
+}
+
 function clearRenderedMarkers() {
   markerBatch.length = 0;
   cancelPendingFlush();
@@ -5797,6 +5811,24 @@ function updateMarkers(){
     return;
   }
 
+  // Same zoom and filters in the global view: keep what is drawn. Every caller
+  // that wants a full reload resets lastViewportKey.
+  const keepable = zoom >= PAN_KEEP_ZOOM && !currentTrackID && !currentTrackIDs && !window.isBackgroundRefresh;
+  const keep = keepable && lastViewportKey !== null && !filterChanged && !zoomChanged && loadedArea !== null;
+  if (keep && loadedArea.contains(bounds)) {
+    return;  // Still inside the loaded area; a running stream keeps filling it
+  }
+
+  let area = null;
+  if (keepable) {
+    area = bounds.pad(0.2);
+    if (area.getWest() < -180 || area.getEast() > 180) area = bounds;  // No padding across the antimeridian
+    baseParams.minLat = Math.max(area.getSouth(), -90);
+    baseParams.minLon = wrapLng(area.getWest());
+    baseParams.maxLat = Math.min(area.getNorth(), 90);
+    baseParams.maxLon = wrapLng(area.getEast());
+  }
+
   // Claim this load. Any stream/render still running from a previous call is
   // now stale: its callbacks check isActiveLoad(loadToken) and drop their work.
   const loadToken = ++markerLoadToken;
@@ -5811,20 +5843,17 @@ function updateMarkers(){
   lastFilterState = newFilterState;
   lastLoadedMarkerZoom = zoom;
 
-  // Clean slate every load (upstream model): clear the batch queue, remove all
-  // rendered markers, and reset the spatial index. Streaming fresh from the
-  // server — with no client tile cache — is what removes the stale/partial
-  // marker bugs. The load token prevents a superseded stream from repopulating.
-  markerBatch.length = 0;
-  cancelPendingFlush();
-  for (const key in circleMarkers) {
-    const marker = circleMarkers[key];
-    if (!marker) continue;
-    map.removeLayer(marker);
-    markerPool.release(marker);
+  loadedArea = area;
+
+  if (keep) {
+    flushMarkerBatch();  // Queued markers are already in circleMarkers, so draw them
+  } else {
+    // Clean slate (upstream model). The load token prevents a superseded
+    // stream from repopulating.
+    cancelPendingFlush();
+    clearRenderedMarkers();
   }
-  circleMarkers = {};
-  markerQuadTree.clear();  // Spatial index is rebuilt as markers stream in (used by findNearestDanger)
+  const seenKeys = new Set();  // Keys received by this load, shared by all its streams
 
   const tracks = new Set();
   const markerDateRange = createMarkerDateRange();
@@ -5836,6 +5865,13 @@ function updateMarkers(){
     completedSources++;
     if (completedSources < activeSources) return;
     if (loadingEl) loadingEl.style.display = 'none';
+    if (keep) {
+      // Drop the markers that scrolled out of the newly loaded area.
+      flushMarkerBatch();
+      for (const key in circleMarkers) {
+        if (!area.contains(circleMarkers[key].getLatLng())) removeRenderedMarker(key);
+      }
+    }
     syncDateSliderToMarkerRange(markerDateRange);
   }
 
@@ -5871,7 +5907,7 @@ function updateMarkers(){
       window.markerStreamSources.push(es);
       setupMarkerStream(es, tracks, markerDateRange, savedRange, loadToken, () => {
         finishMarkerSource();
-      }, zoom, loadingEl);
+      }, zoom, loadingEl, seenKeys);
     });
 
     if (window.markerStreamSources.length > 0) {
@@ -5885,7 +5921,7 @@ function updateMarkers(){
     window.markerStreamSources = [es];
     setupMarkerStream(es, tracks, markerDateRange, savedRange, loadToken, () => {
       finishMarkerSource();
-    }, zoom, loadingEl);
+    }, zoom, loadingEl, seenKeys);
   }
 }
 
@@ -6203,7 +6239,7 @@ function createMarkerFromData(m, zoom) {
 }
 
 // Helper function to setup marker stream event handlers
-function setupMarkerStream(es, tracks, markerDateRange, savedRange, loadToken, onDone, zoom, loadingEl) {
+function setupMarkerStream(es, tracks, markerDateRange, savedRange, loadToken, onDone, zoom, loadingEl, seenKeys) {
   // Debug: Verify loadingEl is defined
   if (!loadingEl) {
     console.warn('WARNING: loadingEl is undefined in setupMarkerStream! This will cause errors.');
@@ -6308,6 +6344,14 @@ function setupMarkerStream(es, tracks, markerDateRange, savedRange, loadToken, o
       if (!shouldDisplayBySpeed(m.speed)) return;
     }
 
+    const key = m.id || m.trackID;
+    if (seenKeys.has(key)) return;
+    seenKeys.add(key);
+    if (circleMarkers[key]) {
+      if (!isLive) return;        // Already drawn, leave it untouched
+      removeRenderedMarker(key);  // Realtime reading may have changed
+    }
+
     // PERFORMANCE: Measure marker creation
     const createStart = performance.now();
     const marker = createMarkerFromData(m, zoom);
@@ -6316,8 +6360,8 @@ function setupMarkerStream(es, tracks, markerDateRange, savedRange, loadToken, o
     if (!marker) return; // Marker filtered out (e.g., old realtime device)
 
     markerCount++;
-    queueMarkerForBatch(marker, m.id);
-    circleMarkers[m.id || m.trackID] = marker;
+    queueMarkerForBatch(marker, key);
+    circleMarkers[key] = marker;
   };
 
   // Register handler for worker messages (if using worker)
@@ -6363,6 +6407,7 @@ function setupMarkerStream(es, tracks, markerDateRange, savedRange, loadToken, o
   es.addEventListener('done', handleStreamComplete);
 
   es.onerror = () => {
+    if (isActiveLoad(loadToken)) loadedArea = null;  // Incomplete: reload fully next time
     try {
       if (loadingEl) {
         loadingEl.style.display='none';
