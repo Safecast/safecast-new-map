@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/mark3labs/mcp-go/mcp"
@@ -129,7 +130,7 @@ func searchAreaDB(ctx context.Context, minLat, maxLat, minLon, maxLon float64, l
 			m.lat AS latitude, m.lon AS longitude,
 			m.device_id, m.altitude AS height, m.detector,
 			m.trackid, m.has_spectrum,
-			u.internal_user_id, usr.username AS uploader_username, usr.email AS uploader_email
+			u.user_id AS uploader_user_id, COALESCE(NULLIF(u.username,''), usr.username) AS uploader_username
 		FROM markers m
 		LEFT JOIN uploads u ON u.track_id = m.trackid
 		LEFT JOIN users usr ON u.internal_user_id = usr.id::text
@@ -181,11 +182,13 @@ func searchAreaDB(ctx context.Context, minLat, maxLat, minLon, maxLon float64, l
 			"has_spectrum": r["has_spectrum"],
 		}
 
-		// Add uploader information if available
-		if uploaderUsername, ok := r["uploader_username"]; ok && uploaderUsername != nil && uploaderUsername != "" {
-			measurement["uploader"] = map[string]any{
-				"username": uploaderUsername,
-			}
+		// Add uploader information if available (Safecast user id/name from the upload)
+		uname, _ := r["uploader_username"].(string)
+		uid, _ := r["uploader_user_id"].(string)
+		if uname != "" || uid != "" {
+			measurement["user_id"] = uid
+			measurement["user_name"] = uname
+			measurement["uploader"] = map[string]any{"user_id": uid, "username": uname}
 		}
 
 		measurements[i] = measurement
@@ -263,6 +266,8 @@ func searchFixedMeasurements(ctx context.Context, minLat, maxLat, minLon, maxLon
 		measuredAt, _ := toInt64(r["measured_at"])
 		devID, _ := r["device_id"].(string)
 		m := map[string]any{
+			"user_id":     strings.TrimPrefix(devID, "api:"),
+			"user_name":   r["device_name"],
 			"device_id":   devID,
 			"device_name": r["device_name"],
 			"source":      "single-measurement (api.safecast.org)",
