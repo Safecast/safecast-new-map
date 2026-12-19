@@ -105,8 +105,8 @@ func (db *Database) StreamMarkersByTrackIDZoomAndBounds(ctx context.Context, tra
                 FROM markers
                 WHERE trackid = $1
                   AND zoom = $2
-                  AND geom && ST_MakeEnvelope($5, $3, $6, $4, 4326)
-                  AND ST_Intersects(geom, ST_MakeEnvelope($5, $3, $6, $4, 4326));
+                  AND ($3::float8 <= -90 AND $4::float8 >= 90 AND $5::float8 <= -180 AND $6::float8 >= 180
+                       OR geom && ST_MakeEnvelope($5, $3, $6, $4, 4326));
             `
 		default:
 			query = `
