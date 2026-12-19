@@ -20,6 +20,8 @@ import (
 // @Param       include_fixed query boolean false "Also return single measurements of fixed-location api.safecast.org users in fixed_measurements (limit/offset apply to each list)" default(false)
 // @Param       captured_after  query string false "Only measurements on/after this time (RFC3339 or YYYY-MM-DD, UTC; database mode only)"
 // @Param       captured_before query string false "Only measurements before this time (RFC3339 or YYYY-MM-DD, UTC; database mode only)"
+// @Param       min_height query number false "Only measurements with sensor height/altitude >= this value in meters (database mode only)"
+// @Param       max_height query number false "Only measurements with sensor height/altitude <= this value in meters (database mode only)"
 // @Success     200 {object} map[string]interface{} "Measurements with count, bbox, and source"
 // @Failure     400 {object} map[string]string "Invalid or missing parameters"
 // @Router      /area [get]
@@ -99,8 +101,33 @@ func (h *RESTHandler) handleArea(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	parseHeight := func(key string) (*float64, bool) {
+		s := q.Get(key)
+		if s == "" {
+			return nil, true
+		}
+		v, err := strconv.ParseFloat(s, 64)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, key+" must be a number (meters)")
+			return nil, false
+		}
+		return &v, true
+	}
+	minH, ok := parseHeight("min_height")
+	if !ok {
+		return
+	}
+	maxH, ok := parseHeight("max_height")
+	if !ok {
+		return
+	}
+	if minH != nil && maxH != nil && *minH > *maxH {
+		writeError(w, http.StatusBadRequest, "min_height must be <= max_height")
+		return
+	}
+
 	if dbAvailable() {
-		result, err := searchAreaDB(r.Context(), minLat, maxLat, minLon, maxLon, limit, after, before, offset, q.Get("include_fixed") == "true")
+		result, err := searchAreaDB(r.Context(), minLat, maxLat, minLon, maxLon, limit, after, before, offset, q.Get("include_fixed") == "true", minH, maxH)
 		serveMCPResult(w, result, err)
 	} else {
 		result, err := searchAreaAPI(r.Context(), minLat, maxLat, minLon, maxLon, limit)

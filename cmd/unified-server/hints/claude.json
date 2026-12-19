@@ -68,6 +68,21 @@
               "limit": 100
             }
           }
+        },
+        {
+          "user_query": "Show readings taken between 1 m and 3 m above the surface in Tokyo",
+          "tool_call": {
+            "name": "search_area",
+            "arguments": {
+              "min_lat": 35.5,
+              "max_lat": 35.9,
+              "min_lon": 139.5,
+              "max_lon": 140.0,
+              "min_height": 1,
+              "max_height": 3,
+              "limit": 100
+            }
+          }
         }
       ],
       "output_hints": "Summarize by area/neighborhood if possible. Note any elevated readings. Use map links for all locations.",
