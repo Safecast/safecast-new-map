@@ -50,8 +50,23 @@ var searchAreaToolDef = mcp.NewTool("search_area",
 	mcp.WithString("captured_before",
 		mcp.Description("Only measurements captured before this time (RFC3339 or YYYY-MM-DD, UTC)"),
 	),
+	mcp.WithNumber("min_height",
+		mcp.Description("Only measurements with sensor height/altitude >= this value in meters (the 'height' field of each result; database mode only)"),
+	),
+	mcp.WithNumber("max_height",
+		mcp.Description("Only measurements with sensor height/altitude <= this value in meters (the 'height' field of each result; database mode only)"),
+	),
 	mcp.WithReadOnlyHintAnnotation(true),
 )
+
+// optFloat returns a pointer to the named numeric argument, or nil if absent.
+func optFloat(req mcp.CallToolRequest, key string) *float64 {
+	if _, ok := req.GetArguments()[key]; !ok {
+		return nil
+	}
+	v := req.GetFloat(key, 0)
+	return &v
+}
 
 // parseCaptureTime parses RFC3339 or YYYY-MM-DD into unix seconds; empty -> 0.
 func parseCaptureTime(s string) (int64, error) {
@@ -117,13 +132,18 @@ func handleSearchArea(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallTo
 		return mcp.NewToolResultError(err.Error()), nil
 	}
 
+	minH, maxH := optFloat(req, "min_height"), optFloat(req, "max_height")
+	if minH != nil && maxH != nil && *minH > *maxH {
+		return mcp.NewToolResultError("min_height must be <= max_height"), nil
+	}
+
 	if dbAvailable() {
-		return searchAreaDB(ctx, minLat, maxLat, minLon, maxLon, limit, after, before, offset, includeFixed)
+		return searchAreaDB(ctx, minLat, maxLat, minLon, maxLon, limit, after, before, offset, includeFixed, minH, maxH)
 	}
 	return searchAreaAPI(ctx, minLat, maxLat, minLon, maxLon, limit)
 }
 
-func searchAreaDB(ctx context.Context, minLat, maxLat, minLon, maxLon float64, limit int, after, before int64, offset int, includeFixed bool) (*mcp.CallToolResult, error) {
+func searchAreaDB(ctx context.Context, minLat, maxLat, minLon, maxLon float64, limit int, after, before int64, offset int, includeFixed bool, minH, maxH *float64) (*mcp.CallToolResult, error) {
 	query := `
 		SELECT m.id, m.doserate AS value, 'µSv/h' AS unit,
 			to_timestamp(m.date) AS captured_at,
@@ -137,10 +157,12 @@ func searchAreaDB(ctx context.Context, minLat, maxLat, minLon, maxLon float64, l
 		WHERE m.geom && ST_MakeEnvelope($1, $2, $3, $4, 4326)
 		  AND ($6::bigint = 0 OR m.date >= $6)
 		  AND ($7::bigint = 0 OR m.date < $7)
+		  AND ($9::float8 IS NULL OR m.altitude >= $9)
+		  AND ($10::float8 IS NULL OR m.altitude <= $10)
 		ORDER BY m.date DESC, m.id DESC
 		LIMIT $5 OFFSET $8`
 
-	rows, err := queryRows(ctx, query, minLon, minLat, maxLon, maxLat, limit, after, before, offset)
+	rows, err := queryRows(ctx, query, minLon, minLat, maxLon, maxLat, limit, after, before, offset, minH, maxH)
 	if err != nil {
 		return mcp.NewToolResultError(err.Error()), nil
 	}
@@ -150,8 +172,10 @@ func searchAreaDB(ctx context.Context, minLat, maxLat, minLon, maxLon float64, l
 		FROM markers m
 		WHERE m.geom && ST_MakeEnvelope($1, $2, $3, $4, 4326)
 		  AND ($5::bigint = 0 OR m.date >= $5)
-		  AND ($6::bigint = 0 OR m.date < $6)`,
-		minLon, minLat, maxLon, maxLat, after, before)
+		  AND ($6::bigint = 0 OR m.date < $6)
+		  AND ($7::float8 IS NULL OR m.altitude >= $7)
+		  AND ($8::float8 IS NULL OR m.altitude <= $8)`,
+		minLon, minLat, maxLon, maxLat, after, before, minH, maxH)
 	total := 0
 	if countRow != nil {
 		if t, ok := countRow["total"]; ok {

@@ -2194,6 +2194,16 @@ paths:
         in: query
         name: captured_before
         type: string
+      - description: Only measurements with sensor height/altitude >= this value in
+          meters (database mode only)
+        in: query
+        name: min_height
+        type: number
+      - description: Only measurements with sensor height/altitude <= this value in
+          meters (database mode only)
+        in: query
+        name: max_height
+        type: number
       produces:
       - application/json
       responses:

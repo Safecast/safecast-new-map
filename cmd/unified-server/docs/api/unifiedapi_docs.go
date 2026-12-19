@@ -3068,6 +3068,18 @@ const docTemplateunifiedapi = `{
                         "description": "Only measurements before this time (RFC3339 or YYYY-MM-DD, UTC; database mode only)",
                         "name": "captured_before",
                         "in": "query"
+                    },
+                    {
+                        "type": "number",
+                        "description": "Only measurements with sensor height/altitude \u003e= this value in meters (database mode only)",
+                        "name": "min_height",
+                        "in": "query"
+                    },
+                    {
+                        "type": "number",
+                        "description": "Only measurements with sensor height/altitude \u003c= this value in meters (database mode only)",
+                        "name": "max_height",
+                        "in": "query"
                     }
                 ],
                 "responses": {
