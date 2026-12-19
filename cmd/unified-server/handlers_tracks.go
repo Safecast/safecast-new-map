@@ -686,7 +686,8 @@ func streamMarkersHandler(w http.ResponseWriter, r *http.Request) {
 	// We only touch the realtime table when the dedicated flag enables it so
 	// operators control the feature explicitly.
 	var rtMarks []database.Marker
-	if *safecastRealtimeEnabled {
+	if *safecastRealtimeEnabled && trackID == "" && trackIDsParam == "" {
+		// Track views only need the track's own markers, not the world's realtime sensors.
 		var err error
 		rtMarks, err = db.GetLatestRealtimeByBounds(ctx, minLat, minLon, maxLat, maxLon, *dbType)
 		if err != nil {
