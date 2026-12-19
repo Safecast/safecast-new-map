@@ -5806,7 +5806,9 @@ function updateMarkers(){
 
   // In track view, only reload if filters changed, zoom changed, or this is the first load.
   // Zoom changes matter because aggregateMarkers behaviour changes at zoom ≥ 13.
-  if ((currentTrackID || currentTrackIDs) && !filterChanged && !zoomChanged && Object.keys(circleMarkers).length > 0) {
+  // Server sends every marker unaggregated at zoom >= 13, so zooming between such levels returns identical data.
+  const trackZoomMatters = zoomChanged && Math.min(zoom, lastLoadedMarkerZoom) < 13;
+  if ((currentTrackID || currentTrackIDs) && !filterChanged && !trackZoomMatters && Object.keys(circleMarkers).length > 0) {
     // Track view: markers already loaded and nothing relevant changed - skip reload
     return;
   }
