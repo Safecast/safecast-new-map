@@ -94,3 +94,15 @@ func TestHoldFlowEndToEnd(t *testing.T) {
 		t.Fatal("held content not cleared after decision")
 	}
 }
+
+func TestParseDetectsZenRTTrip(t *testing.T) {
+	log := "# format=bGeigieZen 3.4.5 beta-zen/rt-drive\n# Mode: Real-time trip\n" + bgLog(3)
+	_, st, _, _, err := parseBGeigieLines(strings.NewReader(log), "t")
+	if err != nil || !st.RTTrip {
+		t.Fatalf("RTTrip not detected: %v %+v", err, st)
+	}
+	_, st, _, _, _ = parseBGeigieLines(strings.NewReader(bgLog(3)), "t")
+	if st.RTTrip {
+		t.Fatal("plain log flagged as RT trip")
+	}
+}

@@ -14,6 +14,7 @@ import (
 
 const (
 	MinPoints        = 30
+	MinPointsRTTrip  = 10   // bGeigieZen real-time trips can be short; the Zen itself drops trips under 2 lines
 	MaxNoLocation    = 0.05 // share of data lines with no usable time/location
 	MaxNoGPSFix      = 0.50 // share of points whose GPS flag is not valid
 	MaxBadLines      = 0.05 // share of data lines that failed to parse
@@ -43,11 +44,12 @@ const (
 
 // Stats are parser-level counts that cannot be recovered from markers.
 type Stats struct {
-	DataLines  int // data lines seen, including ones dropped
-	BadLines   int // unparsable data lines
-	NoLocation int // dropped for missing time or lat/lon
-	GPSInvalid int // points whose GPS-valid flag is not 'A'
-	CPMInvalid int // points whose CPM-valid flag is not 'A'
+	DataLines  int  // data lines seen, including ones dropped
+	BadLines   int  // unparsable data lines
+	NoLocation int  // dropped for missing time or lat/lon
+	GPSInvalid int  // points whose GPS-valid flag is not 'A'
+	CPMInvalid int  // points whose CPM-valid flag is not 'A'
+	RTTrip     bool // header says "# Mode: Real-time trip" (bGeigieZen rt-drive)
 }
 
 // Context supplies what the database knows. Either func may be nil.
@@ -71,7 +73,11 @@ func Evaluate(markers []database.Marker, st Stats, c Context) Result {
 	var r Result
 	add := func(code string) { r.Reasons = append(r.Reasons, code) }
 	n := len(markers)
-	if n < MinPoints {
+	minPts := MinPoints
+	if st.RTTrip {
+		minPts = MinPointsRTTrip
+	}
+	if n < minPts {
 		add(TooFewPoints)
 	}
 	lines := st.DataLines

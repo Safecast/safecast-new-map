@@ -67,6 +67,9 @@ func parseBGeigieLines(file io.Reader, trackID string) (markers []database.Marke
 		// Parse header lines (# comments at start of file)
 		if strings.HasPrefix(line, "#") {
 			// Extract format version: # format=1.0.3nano or # format=2.0.0CzechRad
+			if strings.HasPrefix(line, "# Mode:") && strings.Contains(strings.ToLower(line), "real-time trip") {
+				stats.RTTrip = true
+			}
 			if strings.HasPrefix(line, "# format=") {
 				formatVersion = strings.TrimPrefix(line, "# format=")
 				logT(trackID, "BGEIGIE", "detected format: %s", formatVersion)
