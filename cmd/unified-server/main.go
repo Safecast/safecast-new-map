@@ -1221,6 +1221,7 @@ func main() {
 		AdminUpdateTrackHandler:           adminUpdateTrackHandler,
 		AdminUpdateUploadHandler:          adminUpdateUploadHandler,
 		AdminReviewUploadHandler:          adminReviewUploadHandler,
+		AdminPreviewUploadHandler:         adminPreviewUploadHandler,
 		AdminImportSafecastMetaHandler:    adminImportSafecastMetadataHandler,
 		AdminCacheHandler:                 adminCacheHandler,
 		AdminMCPDataHandler:               adminMCPDataAPIHandler,

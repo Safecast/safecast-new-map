@@ -108,6 +108,11 @@ func formatUploadRow(upload database.Upload, password string) string {
 		}
 		filenameCell = fmt.Sprintf(`<span style="background:%s;color:#fff;padding:2px 6px;border-radius:3px;font-size:0.75em;font-weight:bold;" title="%s">%s</span> %s`,
 			colour, stdhtml.EscapeString(describeHoldReasons(strings.Split(upload.HoldReasons, ","))), badge, upload.Filename)
+		pw := ""
+		if password != "" {
+			pw = "&password=" + url.QueryEscape(password)
+		}
+		filenameCell += fmt.Sprintf(` <a href="/api/admin/uploads/preview?id=%d%s" target="_blank" title="Show this log on a map before deciding">🗺 Preview</a>`, upload.ID, pw)
 		safecastLink += fmt.Sprintf(` <button style="background:#2e7d32;color:#fff;border:0;border-radius:3px;padding:3px 8px;cursor:pointer;" onclick="reviewUpload(%d,'approve')">Approve</button> <button style="background:#b71c1c;color:#fff;border:0;border-radius:3px;padding:3px 8px;cursor:pointer;" onclick="reviewUpload(%d,'reject')">Reject</button>`, upload.ID, upload.ID)
 	} else if upload.Status == database.UploadRejected {
 		filenameCell = `<span style="background:#616161;color:#fff;padding:2px 6px;border-radius:3px;font-size:0.75em;">REJECTED</span> ` + upload.Filename

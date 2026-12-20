@@ -48,6 +48,7 @@ type RegisterConfig struct {
 	AdminUpdateTrackHandler          http.HandlerFunc
 	AdminUpdateUploadHandler         http.HandlerFunc
 	AdminReviewUploadHandler         http.HandlerFunc
+	AdminPreviewUploadHandler        http.HandlerFunc
 	AdminImportSafecastMetaHandler   http.HandlerFunc
 	AdminCacheHandler                http.HandlerFunc
 	AdminMCPDataHandler              http.HandlerFunc
@@ -170,6 +171,7 @@ func registerAuthAndAdminRoutes(mux *http.ServeMux, cfg RegisterConfig) {
 	registerOptional(RouteAPIAdminTracksUpdate, cfg.AdminUpdateTrackHandler)
 	registerOptional(RouteAPIAdminUploadsUpdate, cfg.AdminUpdateUploadHandler)
 	registerOptional(RouteAPIAdminUploadsReview, cfg.AdminReviewUploadHandler)
+	registerOptional(RouteAPIAdminUploadsPreview, cfg.AdminPreviewUploadHandler)
 	registerOptional(RouteAPIAdminTracksImportSafecast, cfg.AdminImportSafecastMetaHandler)
 	registerOptional(RouteAPIAdminCache, cfg.AdminCacheHandler)
 
