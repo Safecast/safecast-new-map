@@ -395,13 +395,66 @@ func getMarkersHandler(w http.ResponseWriter, r *http.Request) {
 // static query feed with an optional live stream. Keeping the grid map inside the goroutine
 // lets us reuse previous emissions and drop later duplicates without mutexes.
 // Markers with spectral data are prioritized over those without.
-func aggregateMarkers(ctx context.Context, base <-chan database.Marker, updates <-chan database.Marker, zoom int) <-chan database.Marker {
+// highZoomCellDegrees returns the thinning cell size (degrees) for whole-map
+// views at zoom >= 13: about 2 screen pixels, so dense overlapping tracks
+// collapse to what is visible anyway. Returns 0 (no thinning) otherwise.
+func highZoomCellDegrees(zoom int, minLon, maxLon float64) float64 {
+	if zoom < 13 || maxLon <= minLon {
+		return 0
+	}
+	return (maxLon - minLon) / 500.0
+}
+
+func aggregateMarkers(ctx context.Context, base <-chan database.Marker, updates <-chan database.Marker, zoom int, cellDeg float64) <-chan database.Marker {
 	out := make(chan database.Marker)
 	go func() {
 		defer close(out)
 
 		// At zoom ≥ 13 every marker is distinct enough to show individually —
 		// skip cell-based deduplication so walking tracks retain all points.
+		if zoom >= 13 && cellDeg > 0 {
+			// Thin overlapping points: keep the first marker per cell, and
+			// re-emit only for a spectrum upgrade or a clearly hotter reading
+			// so hotspots are never hidden.
+			cells := make(map[[2]int32]database.Marker)
+			emit := func(m database.Marker) bool {
+				key := [2]int32{int32(math.Floor(m.Lat / cellDeg)), int32(math.Floor(m.Lon / cellDeg))}
+				prev, exists := cells[key]
+				if exists && !(m.HasSpectrum && !prev.HasSpectrum) && !(m.HasSpectrum == prev.HasSpectrum && m.DoseRate > prev.DoseRate*1.5) {
+					return true
+				}
+				cells[key] = m
+				select {
+				case out <- m:
+					return true
+				case <-ctx.Done():
+					return false
+				}
+			}
+			for base != nil || updates != nil {
+				select {
+				case <-ctx.Done():
+					return
+				case m, ok := <-base:
+					if !ok {
+						base = nil
+						continue
+					}
+					if !emit(m) {
+						return
+					}
+				case m, ok := <-updates:
+					if !ok {
+						updates = nil
+						continue
+					}
+					if !emit(m) {
+						return
+					}
+				}
+			}
+			return
+		}
 		if zoom >= 13 {
 			for base != nil || updates != nil {
 				select {
@@ -705,7 +758,11 @@ func streamMarkersHandler(w http.ResponseWriter, r *http.Request) {
 		sampledSrc = baseSrc
 	}
 
-	agg := aggregateMarkers(ctx, sampledSrc, nil, zoom)
+	cellDeg := 0.0
+	if trackID == "" && trackIDsParam == "" {
+		cellDeg = highZoomCellDegrees(zoom, minLon, maxLon)
+	}
+	agg := aggregateMarkers(ctx, sampledSrc, nil, zoom, cellDeg)
 
 	// Set appropriate headers based on format
 	if useMsgpack {
