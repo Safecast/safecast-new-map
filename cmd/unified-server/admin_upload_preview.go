@@ -38,9 +38,9 @@ func adminPreviewUploadHandler(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "upload not found", http.StatusNotFound)
 		return
 	}
-	content := loadOriginalContent(u.TrackID, u.Filename)
+	content := loadUploadContent(r.Context(), u.ID, u.TrackID, u.Filename)
 	if len(content) == 0 {
-		http.Error(w, "original file not found in archive", http.StatusFailedDependency)
+		http.Error(w, "held file not found (not stored in database or archive)", http.StatusFailedDependency)
 		return
 	}
 	markers, stats, _, _, err := parseBGeigieLines(strings.NewReader(string(content)), u.TrackID)

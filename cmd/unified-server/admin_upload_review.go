@@ -14,6 +14,15 @@ import (
 	"safecast-new-map/pkg/database"
 )
 
+// loadUploadContent returns a held upload's file: kept in the database first,
+// then the originals archive (local disk, S3).
+func loadUploadContent(ctx context.Context, uploadID int64, trackID, filename string) []byte {
+	if b := db.GetHeldContent(ctx, uploadID); len(b) > 0 {
+		return b
+	}
+	return loadOriginalContent(trackID, filename)
+}
+
 // loadOriginalContent returns the archived original: local disk first, then S3.
 func loadOriginalContent(trackID, filename string) []byte {
 	if dir := strings.TrimSpace(*originalsDir); dir != "" {
@@ -65,9 +74,9 @@ func adminReviewUploadHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	content := loadOriginalContent(u.TrackID, u.Filename)
+	content := loadUploadContent(ctx, u.ID, u.TrackID, u.Filename)
 	if len(content) == 0 {
-		http.Error(w, "original file not found in archive", http.StatusFailedDependency)
+		http.Error(w, "held file not found (not stored in database or archive)", http.StatusFailedDependency)
 		return
 	}
 	// Re-import without the rules: an admin has decided.

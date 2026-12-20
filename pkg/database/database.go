@@ -2040,6 +2040,18 @@ func (db *Database) ensureSpectralDataIndexes(dbType string) error {
 	return nil
 }
 
+// heldContentType is the binary column type for the engine.
+func heldContentType(dbType string) string {
+	switch strings.ToLower(dbType) {
+	case "pgx":
+		return "BYTEA"
+	case "clickhouse":
+		return "String"
+	default: // sqlite, duckdb
+		return "BLOB"
+	}
+}
+
 // ensureUploadsMetadataColumns upgrades the uploads table with source tracking columns.
 // We add source and source_id lazily so existing installations keep working without manual SQL.
 func (db *Database) ensureUploadsMetadataColumns(dbType string) error {
@@ -2062,6 +2074,7 @@ func (db *Database) ensureUploadsMetadataColumns(dbType string) error {
 		{name: "hold_lat", def: "hold_lat DOUBLE PRECISION"}, // median position, for corroboration
 		{name: "hold_lon", def: "hold_lon DOUBLE PRECISION"},
 		{name: "hold_p99", def: "hold_p99 DOUBLE PRECISION"}, // p99 dose rate (uSv/h)
+		{name: "held_content", def: "held_content " + heldContentType(dbType)}, // file bytes while held; cleared on decision
 	}
 
 	switch strings.ToLower(dbType) {

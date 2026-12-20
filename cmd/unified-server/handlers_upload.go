@@ -396,7 +396,7 @@ func uploadHandler(w http.ResponseWriter, r *http.Request) {
 
 			var held *heldError
 			if errors.As(err, &held) {
-				msg := recordHeldUpload(db, held, trackID, fd.filename, fd.ext, fd.size, clientIP, internalUserID)
+				msg := recordHeldUpload(db, held, trackID, fd.filename, fd.ext, fd.size, clientIP, internalUserID, fd.content)
 				lastError = errors.New(msg)
 				fileErrors[fd.filename] = msg
 				continue

@@ -42,7 +42,7 @@ func (db *Database) SetUploadStatus(ctx context.Context, uploadID int64, status 
 	if status != UploadAccepted && status != UploadRejected {
 		return fmt.Errorf("invalid status %q", status)
 	}
-	q := fmt.Sprintf(`UPDATE uploads SET status = %s, hold_high = 0 WHERE id = %s`, db.ph(1), db.ph(2))
+	q := fmt.Sprintf(`UPDATE uploads SET status = %s, hold_high = 0, held_content = NULL WHERE id = %s`, db.ph(1), db.ph(2))
 	_, err := db.DB.ExecContext(ctx, q, status, uploadID)
 	return err
 }
@@ -137,4 +137,22 @@ func (db *Database) CorroboratedByOthers(ctx context.Context, lat, lon, minDose 
 		return true
 	}
 	return false
+}
+
+// SetHeldContent keeps the uploaded file with a held upload so review does not
+// depend on the optional originals archive.
+func (db *Database) SetHeldContent(ctx context.Context, uploadID int64, content []byte) error {
+	q := fmt.Sprintf(`UPDATE uploads SET held_content = %s WHERE id = %s`, db.ph(1), db.ph(2))
+	_, err := db.DB.ExecContext(ctx, q, content, uploadID)
+	return err
+}
+
+// GetHeldContent returns the stored file, or nil when none was kept.
+func (db *Database) GetHeldContent(ctx context.Context, uploadID int64) []byte {
+	var b []byte
+	q := fmt.Sprintf(`SELECT held_content FROM uploads WHERE id = %s`, db.ph(1))
+	if err := db.DB.QueryRowContext(ctx, q, uploadID).Scan(&b); err != nil {
+		return nil
+	}
+	return b
 }

@@ -57,7 +57,7 @@ func TestHoldFlowEndToEnd(t *testing.T) {
 		t.Fatalf("held log stored %d markers", n)
 	}
 
-	msg := recordHeldUpload(db, held, "small1", "small.log", ".log", 100, "1.2.3.4", "")
+	msg := recordHeldUpload(db, held, "small1", "small.log", ".log", 100, "1.2.3.4", "", []byte(bgLog(5)))
 	if !strings.Contains(msg, "On hold") {
 		t.Fatal(msg)
 	}
@@ -70,6 +70,10 @@ func TestHoldFlowEndToEnd(t *testing.T) {
 	}
 	if c, _ := db.CountUploadsFiltered(ctx, "", "", "held"); c != 1 {
 		t.Fatalf("count held = %d", c)
+	}
+
+	if b := db.GetHeldContent(ctx, ups[0].ID); string(b) != bgLog(5) {
+		t.Fatalf("held content not kept: %d bytes", len(b))
 	}
 
 	// Admin approves: re-import without rules, then status flips.
@@ -85,5 +89,8 @@ func TestHoldFlowEndToEnd(t *testing.T) {
 	}
 	if h, _, _ := db.CountHeldUploads(ctx); h != 0 {
 		t.Fatalf("still held: %d", h)
+	}
+	if b := db.GetHeldContent(ctx, ups[0].ID); len(b) != 0 {
+		t.Fatal("held content not cleared after decision")
 	}
 }

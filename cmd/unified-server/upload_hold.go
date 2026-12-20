@@ -90,7 +90,7 @@ var holdMailer *email.Sender
 
 // recordHeldUpload stores the upload row as held, emails the uploader (when we
 // know them) and returns the message shown in the upload UI.
-func recordHeldUpload(db *database.Database, h *heldError, trackID, filename, ext string, size int64, ip, internalUserID string) string {
+func recordHeldUpload(db *database.Database, h *heldError, trackID, filename, ext string, size int64, ip, internalUserID string, content []byte) string {
 	ctx := context.Background()
 	id, err := db.InsertUpload(ctx, database.Upload{
 		Filename: filename, FileType: ext, TrackID: trackID, FileSize: size,
@@ -98,8 +98,13 @@ func recordHeldUpload(db *database.Database, h *heldError, trackID, filename, ex
 	})
 	if err != nil {
 		logT(trackID, "Upload", "warning: failed to record held upload: %v", err)
-	} else if err := db.MarkUploadHeld(ctx, id, h.Reasons, h.High, h.Lat, h.Lon, h.P99); err != nil {
-		logT(trackID, "Upload", "warning: failed to mark upload held: %v", err)
+	} else {
+		if err := db.MarkUploadHeld(ctx, id, h.Reasons, h.High, h.Lat, h.Lon, h.P99); err != nil {
+			logT(trackID, "Upload", "warning: failed to mark upload held: %v", err)
+		}
+		if err := db.SetHeldContent(ctx, id, content); err != nil {
+			logT(trackID, "Upload", "warning: failed to keep held file: %v", err)
+		}
 	}
 	reason := describeHoldReasons(h.Reasons)
 	if err == nil && internalUserID != "" {
