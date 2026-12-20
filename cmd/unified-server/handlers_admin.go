@@ -100,7 +100,13 @@ func formatUploadRow(upload database.Upload, password string) string {
 	}
 
 	filenameCell := upload.Filename
+	trackHref := "/trackid/" + upload.TrackID
 	if upload.Status == database.UploadHeld {
+		// A held log has no markers, so the track page would be empty: open the preview map instead.
+		trackHref = fmt.Sprintf("/api/admin/uploads/preview?id=%d", upload.ID)
+		if password != "" {
+			trackHref += "&password=" + url.QueryEscape(password)
+		}
 		badge := "ON HOLD"
 		colour := "#e0a800"
 		if upload.HoldHigh {
@@ -124,7 +130,7 @@ func formatUploadRow(upload database.Upload, password string) string {
 				<td>%d</td>
 				<td class="filename">%s</td>
 				<td>%s</td>
-				<td class="trackid"><a href="/trackid/%s">%s</a></td>
+				<td class="trackid"><a href="%s">%s</a></td>
 				<td>%s</td>
 				<td class="datetime">%s</td>
 				<td class="filesize">%s</td>
@@ -142,7 +148,7 @@ func formatUploadRow(upload database.Upload, password string) string {
 		upload.ID,
 		filenameCell,
 		upload.FileType,
-		upload.TrackID, upload.TrackID,
+		trackHref, upload.TrackID,
 		detectorDisplay,
 		recordingDate,
 		fileSize,

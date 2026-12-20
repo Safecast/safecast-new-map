@@ -9851,7 +9851,7 @@ function selectHomeSearchResult(result, query) {
                     });
 
                     // All files processed, redirect or update
-                    setTimeout(() => {
+                    const finishUpload = () => {
                       fileOverlay.style.display = 'none';
                       if (pendingCoordinateUpdate) {
                         showCoordinateDialog(pendingCoordinateUpdate.trackID, pendingCoordinateUpdate.fileName, pendingCoordinateUpdate.trackURL);
@@ -9860,7 +9860,22 @@ function selectHomeSearchResult(result, query) {
                       } else {
                         updateMarkers();
                       }
-                    }, 700);
+                    };
+                    // Errors / holds stay on screen until the uploader acknowledges them.
+                    const hadError = !!data.error || fileProgressElements.some(elem => data.fileErrors && data.fileErrors[elem.fileName]);
+                    if (hadError) {
+                      const container = document.getElementById('fileProgressContainer');
+                      if (!document.getElementById('uploadAckButton')) {
+                        const btn = document.createElement('button');
+                        btn.id = 'uploadAckButton';
+                        btn.textContent = 'OK';
+                        btn.style.cssText = 'margin-top:14px;padding:8px 28px;border:0;border-radius:4px;background:#1976d2;color:#fff;font-size:15px;cursor:pointer;';
+                        btn.onclick = () => { btn.remove(); finishUpload(); };
+                        container.appendChild(btn);
+                      }
+                    } else {
+                      setTimeout(finishUpload, 700);
+                    }
                   }
                 } catch(e) {
                   console.error('Progress parse error:', e);
@@ -9873,6 +9888,15 @@ function selectHomeSearchResult(result, query) {
                   elem.serverProcessing.innerText = '✘ Connection lost';
                   elem.serverProcessing.style.color = 'red';
                 });
+                const container = document.getElementById('fileProgressContainer');
+                if (!document.getElementById('uploadAckButton')) {
+                  const btn = document.createElement('button');
+                  btn.id = 'uploadAckButton';
+                  btn.textContent = 'OK';
+                  btn.style.cssText = 'margin-top:14px;padding:8px 28px;border:0;border-radius:4px;background:#1976d2;color:#fff;font-size:15px;cursor:pointer;';
+                  btn.onclick = () => { btn.remove(); fileOverlay.style.display = 'none'; };
+                  container.appendChild(btn);
+                }
               };
             } else if (response.status === 'success') {
               // Legacy sync response
