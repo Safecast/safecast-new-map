@@ -30,6 +30,8 @@ const (
 	RouteAPIAdminImportByID           = "/api/admin/import-by-id"
 	RouteAPIAdminTracksUpdate         = "/api/admin/tracks/update"
 	RouteAPIAdminUploadsUpdate        = "/api/admin/uploads/update"
+	RouteAPIAdminUploadsReview        = "/api/admin/uploads/review"
+	RouteAPIAdminUploadsPreview       = "/api/admin/uploads/preview"
 	RouteAPIAdminTracksImportSafecast = "/api/admin/tracks/import-safecast"
 	RouteAPIAdminCache                = "/api/admin/cache"
 	RouteAPIAdminMCPData              = "/api/admin/mcp/data"

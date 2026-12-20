@@ -375,14 +375,14 @@ func uploadHandler(w http.ResponseWriter, r *http.Request) {
 				continue
 			case ".log", ".txt":
 				isBGeigieUpload = true
-				bbox, trackID, err = processBGeigieZenFile(reader, trackID, db, *dbType)
+				bbox, trackID, err = processBGeigieUpload(reader, trackID, db, *dbType)
 			default:
 				// Sniff for bGeigie $BNRDD content
 				content := string(fd.content[:min(1024, len(fd.content))])
 				if strings.Contains(content, "$BNRDD") {
 					isBGeigieUpload = true
 					logT(trackID, "Upload", "sniffed bGeigie content for %s (ext=%q)", fd.filename, fd.ext)
-					bbox, trackID, err = processBGeigieZenFile(newBytesFile(fd.content), trackID, db, *dbType)
+					bbox, trackID, err = processBGeigieUpload(newBytesFile(fd.content), trackID, db, *dbType)
 				} else if strings.HasSuffix(strings.ToLower(fd.filename), ".tar.gz") {
 					backgroundImport = true
 					continue
@@ -392,6 +392,14 @@ func uploadHandler(w http.ResponseWriter, r *http.Request) {
 					fileErrors[fd.filename] = lastError.Error()
 					continue
 				}
+			}
+
+			var held *heldError
+			if errors.As(err, &held) {
+				msg := recordHeldUpload(db, held, trackID, fd.filename, fd.ext, fd.size, clientIP, internalUserID, fd.content)
+				lastError = errors.New(msg)
+				fileErrors[fd.filename] = msg
+				continue
 			}
 
 			if err != nil {

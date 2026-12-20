@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	stdhtml "html"
 	"html/template"
 	"log"
 	"net/http"
@@ -98,13 +99,38 @@ func formatUploadRow(upload database.Upload, password string) string {
 		safecastLink = fmt.Sprintf(` <a href="https://api.safecast.org/en-US/bgeigie_imports/%s" target="_blank" title="View on Safecast" style="color:var(--link-color);font-size:0.8em;">↗ Safecast</a>`, upload.SourceID)
 	}
 
+	filenameCell := upload.Filename
+	trackHref := "/trackid/" + upload.TrackID
+	if upload.Status == database.UploadHeld {
+		// A held log has no markers, so the track page would be empty: open the preview map instead.
+		trackHref = fmt.Sprintf("/api/admin/uploads/preview?id=%d", upload.ID)
+		if password != "" {
+			trackHref += "&password=" + url.QueryEscape(password)
+		}
+		badge := "ON HOLD"
+		colour := "#e0a800"
+		if upload.HoldHigh {
+			badge, colour = "HIGH RADIATION - CHECK", "#c62828"
+		}
+		filenameCell = fmt.Sprintf(`<span style="background:%s;color:#fff;padding:2px 6px;border-radius:3px;font-size:0.75em;font-weight:bold;" title="%s">%s</span> %s`,
+			colour, stdhtml.EscapeString(describeHoldReasons(strings.Split(upload.HoldReasons, ","))), badge, upload.Filename)
+		pw := ""
+		if password != "" {
+			pw = "&password=" + url.QueryEscape(password)
+		}
+		filenameCell += fmt.Sprintf(` <a href="/api/admin/uploads/preview?id=%d%s" target="_blank" title="Show this log on a map before deciding">🗺 Preview</a>`, upload.ID, pw)
+		safecastLink += fmt.Sprintf(` <button style="background:#2e7d32;color:#fff;border:0;border-radius:3px;padding:3px 8px;cursor:pointer;" onclick="reviewUpload(%d,'approve')">Approve</button> <button style="background:#b71c1c;color:#fff;border:0;border-radius:3px;padding:3px 8px;cursor:pointer;" onclick="reviewUpload(%d,'reject')">Reject</button>`, upload.ID, upload.ID)
+	} else if upload.Status == database.UploadRejected {
+		filenameCell = `<span style="background:#616161;color:#fff;padding:2px 6px;border-radius:3px;font-size:0.75em;">REJECTED</span> ` + upload.Filename
+	}
+
 	return fmt.Sprintf(`
 			<tr>
 				<td class="checkbox-col"><input type="checkbox" class="track-checkbox" value="%s" onchange="updateDeleteButton()"></td>
 				<td>%d</td>
 				<td class="filename">%s</td>
 				<td>%s</td>
-				<td class="trackid"><a href="/trackid/%s">%s</a></td>
+				<td class="trackid"><a href="%s">%s</a></td>
 				<td>%s</td>
 				<td class="datetime">%s</td>
 				<td class="filesize">%s</td>
@@ -120,9 +146,9 @@ func formatUploadRow(upload database.Upload, password string) string {
 			</tr>`,
 		upload.TrackID,
 		upload.ID,
-		upload.Filename,
+		filenameCell,
 		upload.FileType,
-		upload.TrackID, upload.TrackID,
+		trackHref, upload.TrackID,
 		detectorDisplay,
 		recordingDate,
 		fileSize,
@@ -221,6 +247,12 @@ func adminUploadsHandler(w http.ResponseWriter, r *http.Request) {
 	// Get search parameter
 	search := r.URL.Query().Get("search")
 
+	// Optional review-status filter: held | rejected | accepted
+	statusFilter := r.URL.Query().Get("status")
+	if statusFilter != "held" && statusFilter != "rejected" && statusFilter != "accepted" {
+		statusFilter = ""
+	}
+
 	// Get sort parameters (validated against a whitelist in GetUploadsPaginated;
 	// default here only controls what the column headers render as active).
 	sortBy := r.URL.Query().Get("sort")
@@ -235,7 +267,7 @@ func adminUploadsHandler(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 
 	// Get total count for pagination
-	totalCount, err := db.CountUploads(ctx, userID, search)
+	totalCount, err := db.CountUploadsFiltered(ctx, userID, search, statusFilter)
 	if err != nil {
 		log.Printf("Error counting uploads: %v", err)
 		http.Error(w, "Failed to count uploads", http.StatusInternalServerError)
@@ -249,7 +281,7 @@ func adminUploadsHandler(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Fetch current page of uploads
-	uploads, err := db.GetUploadsPaginated(ctx, limit, offset, userID, search, sortBy, sortOrder)
+	uploads, err := db.GetUploadsFiltered(ctx, limit, offset, userID, search, sortBy, sortOrder, statusFilter)
 	if err != nil {
 		log.Printf("Error fetching uploads: %v", err)
 		http.Error(w, "Failed to fetch uploads", http.StatusInternalServerError)
@@ -550,6 +582,28 @@ func adminUploadsHandler(w http.ResponseWriter, r *http.Request) {
 		html += ` | <strong>Search:</strong> "` + search + `"`
 	}
 
+	// Review queue banner: uploads held by the automatic rules need an admin decision.
+	if heldCount, highCount, cerr := db.CountHeldUploads(ctx); cerr == nil && (heldCount > 0 || statusFilter != "") {
+		pw := ""
+		if password != "" {
+			pw = "password=" + url.QueryEscape(password) + "&"
+		}
+		colour := "#e0a800"
+		if highCount > 0 {
+			colour = "#c62828"
+		}
+		html += fmt.Sprintf(`<div style="margin:10px 0;padding:8px 12px;border-radius:4px;background:%s;color:#fff;"><strong>%d upload(s) on hold for review</strong>`, colour, heldCount)
+		if highCount > 0 {
+			html += fmt.Sprintf(` - <strong>%d with unexplained high readings</strong>`, highCount)
+		}
+		if statusFilter == "held" {
+			html += fmt.Sprintf(` | <a style="color:#fff;" href="/api/admin/uploads?%s">Show all uploads</a>`, pw)
+		} else {
+			html += fmt.Sprintf(` | <a style="color:#fff;" href="/api/admin/uploads?%sstatus=held">Show only held</a>`, pw)
+		}
+		html += `</div>`
+	}
+
 	// Add pagination controls inline in the summary
 	html += `<div style="margin-top: 10px;">`
 
@@ -566,6 +620,9 @@ func adminUploadsHandler(w http.ResponseWriter, r *http.Request) {
 		}
 		if search != "" {
 			params = append(params, "search="+url.QueryEscape(search))
+		}
+		if statusFilter != "" {
+			params = append(params, "status="+statusFilter)
 		}
 		if sortBy != "created_at" {
 			params = append(params, "sort="+sortBy)
@@ -1052,6 +1109,18 @@ func adminUploadsHandler(w http.ResponseWriter, r *http.Request) {
 		}
 
 		let _editUploadID = 0;
+
+		async function reviewUpload(id, action) {
+			if (!confirm((action === 'approve' ? 'Approve and import' : 'Reject') + ' upload #' + id + '?')) return;
+			const resp = await fetch('/api/admin/uploads/review?id=' + id + '&action=' + action + '` + func() string {
+		if password != "" {
+			return "&password=" + url.QueryEscape(password)
+		}
+		return ""
+	}() + `', { method: 'POST' });
+			if (!resp.ok) { alert('Failed: ' + await resp.text()); return; }
+			window.location.reload();
+		}
 
 		function openEditUpload(id, filename, username, detector, recordingDate, notes, comment) {
 			_editUploadID = id;

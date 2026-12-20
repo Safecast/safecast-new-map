@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"flag"
+	"io"
 	"log"
 	"path"
 	"strings"
@@ -66,4 +67,34 @@ func saveOriginalS3(trackID, filename string, content []byte) {
 	if err != nil && !strings.Contains(err.Error(), "PreconditionFailed") {
 		log.Printf("[originals-s3] track %s s3://%s/%s: %v", trackID, bucket, key, err)
 	}
+}
+
+// loadOriginalS3 fetches an archived original; nil when S3 is disabled or the object is missing.
+func loadOriginalS3(trackID, filename string) []byte {
+	bucket := strings.TrimSpace(*originalsS3Bucket)
+	if bucket == "" {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	s3Once.Do(func() {
+		if cfg, err := config.LoadDefaultConfig(ctx, config.WithRegion(*originalsS3Region)); err == nil {
+			s3Client = s3.NewFromConfig(cfg)
+		}
+	})
+	if s3Client == nil {
+		return nil
+	}
+	out, err := s3Client.GetObject(ctx, &s3.GetObjectInput{
+		Bucket: aws.String(bucket), Key: aws.String(originalS3Key(*originalsS3Prefix, trackID, filename)),
+	})
+	if err != nil {
+		return nil
+	}
+	defer out.Body.Close()
+	b, err := io.ReadAll(io.LimitReader(out.Body, 64<<20))
+	if err != nil {
+		return nil
+	}
+	return b
 }
