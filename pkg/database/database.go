@@ -3227,13 +3227,13 @@ func (db *Database) GetLatestRealtimeByBounds(ctx context.Context, minLat, minLo
 		query = `
 SELECT id,device_id,transport,device_name,tube,country,value,unit,lat,lon,measured_at,extra
 FROM realtime_measurements
-WHERE lat BETWEEN $1 AND $2 AND lon BETWEEN $3 AND $4
+WHERE lat BETWEEN $1 AND $2 AND lon BETWEEN $3 AND $4 AND measured_at >= $5
 ORDER BY device_id,fetched_at DESC;`
 	default:
 		query = `
 SELECT id,device_id,transport,device_name,tube,country,value,unit,lat,lon,measured_at,extra
 FROM realtime_measurements
-WHERE lat BETWEEN ? AND ? AND lon BETWEEN ? AND ?
+WHERE lat BETWEEN ? AND ? AND lon BETWEEN ? AND ? AND measured_at >= ?
 ORDER BY device_id,fetched_at DESC;`
 	}
 
@@ -3245,7 +3245,7 @@ ORDER BY device_id,fetched_at DESC;`
 	defer cancel()
 
 	err := db.withSerializedConnectionFor(ctx, WorkloadWebRead, func(jobCtx context.Context, conn *sql.DB) error {
-		rows, err := conn.QueryContext(jobCtx, query, minLat, maxLat, minLon, maxLon)
+		rows, err := conn.QueryContext(jobCtx, query, minLat, maxLat, minLon, maxLon, time.Now().Unix()-int64((24*time.Hour)/time.Second))
 		if err != nil {
 			return fmt.Errorf("query realtime: %w", err)
 		}
