@@ -73,3 +73,15 @@ func TestParserStats(t *testing.T) {
 		}
 	}
 }
+
+func TestRTTripHasLowerMinimum(t *testing.T) {
+	if r := Evaluate(track(15, 0.1), Stats{DataLines: 15, RTTrip: true}, Context{}); r.Hold {
+		t.Fatalf("15-point Zen RT trip should pass: %v", r.Reasons)
+	}
+	if r := Evaluate(track(15, 0.1), Stats{DataLines: 15}, Context{}); !has(r, TooFewPoints) {
+		t.Fatal("15-point normal log should still hold")
+	}
+	if r := Evaluate(track(5, 0.1), Stats{DataLines: 5, RTTrip: true}, Context{}); !has(r, TooFewPoints) {
+		t.Fatal("5-point RT trip should hold")
+	}
+}
