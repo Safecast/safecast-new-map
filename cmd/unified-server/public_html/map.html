@@ -2503,7 +2503,7 @@ body, html {
       <div class="live-chart-block">
         <h4 class="live-chart-title">
           <span class="live-chart-label" id="liveChartTitle"></span>
-          <span class="live-chart-unit">µR/h</span>
+          <span class="live-chart-unit" id="liveChartUnit">µR/h</span>
           <span class="live-chart-window" id="liveChartWindow"></span>
         </h4>
         <canvas id="liveChartCanvas" class="live-chart-canvas"></canvas>
@@ -7516,7 +7516,15 @@ function drawLiveChart(canvas, radiationPoints, extrasByKey, options) {
     const legendGradient = ctx.createLinearGradient(legendX, legendY, legendX + 18, legendY);
     legendGradient.addColorStop(0, radiationLineColor(minY));
     legendGradient.addColorStop(1, radiationLineColor(maxY));
-    legendEntries.push({ label: translate('radiation_dose') + ' (' + getPrimaryUnitLabel() + ')', color: legendGradient, solid: true });
+    const legendHasPeak = radiationPoints.some(p => typeof p.max === 'number' && p.max > p.value);
+    const doseLabel = translate('radiation_dose') + ' (' + getPrimaryUnitLabel() + ')';
+    legendEntries.push({ label: legendHasPeak ? doseLabel + ' \u2013 average' : doseLabel, color: legendGradient, solid: true });
+    if (legendHasPeak) {
+      const legendPeakVal = radiationPoints.reduce((m, p) => Math.max(m, (typeof p.max === 'number' ? p.max : p.value)), 0);
+      legendEntries.push({ label: 'peak', color: colorWithAlpha(radiationLineColor(legendPeakVal), 0.9), solid: false });
+    }
+    const unitEl = document.getElementById('liveChartUnit');
+    if (unitEl) unitEl.textContent = getPrimaryUnitLabel();
   }
   extraKeys.forEach(function(key) {
     const suffix = extraUnitSuffix(key);
