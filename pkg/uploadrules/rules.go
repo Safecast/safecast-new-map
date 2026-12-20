@@ -22,8 +22,8 @@ const (
 	JumpSpeed        = 70.0 // m/s
 	MaxZeroFrac      = 0.50
 	MaxCPMInvalid    = 0.50
-	HighDoseP99      = 3.0   // µSv/h (~1000 CPM on a 334 cpm/µSv/h tube)
-	HighVsAreaFactor = 3.0   // high only if p99 > factor × area baseline
+	HighDoseP99      = 3.0 // µSv/h (~1000 CPM on a 334 cpm/µSv/h tube)
+	HighVsAreaFactor = 3.0 // high only if p99 > factor × area baseline
 	cpmPerMicroSv    = 334.0
 	minValidTS       = 1262304000 // 2010-01-01 UTC
 )

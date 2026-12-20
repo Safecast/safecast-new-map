@@ -29,6 +29,10 @@ type Upload struct {
 	Notes          string `json:"notes,omitempty"`          // Admin notes
 	Comment        string `json:"comment,omitempty"`        // User-supplied description from Safecast API
 
+	Status      string `json:"status,omitempty"`      // accepted | held | rejected
+	HoldReasons string `json:"holdReasons,omitempty"` // comma-separated reason codes while held
+	HoldHigh    bool   `json:"holdHigh,omitempty"`    // held because of unexplained high readings
+
 	SafecastImportID      string `json:"safecastImportID,omitempty"`      // bgeigie_imports id, once submitted to api.safecast.org
 	SubmittedToSafecastAt int64  `json:"submittedToSafecastAt,omitempty"` // Unix timestamp of successful submit
 	SafecastSubmitError   string `json:"safecastSubmitError,omitempty"`   // Last submit failure reason, if any
@@ -167,6 +171,12 @@ var uploadSortColumns = map[string]string{
 // uploadSortColumns (or "" for the default); sortOrder is "asc" or "desc"
 // (or "" for the default). Both default to created_at DESC.
 func (db *Database) GetUploadsPaginated(ctx context.Context, limit int, offset int, userID string, search string, sortBy string, sortOrder string) ([]Upload, error) {
+	return db.GetUploadsFiltered(ctx, limit, offset, userID, search, sortBy, sortOrder, "")
+}
+
+// GetUploadsFiltered is GetUploadsPaginated plus an optional status filter
+// ("held", "accepted", "rejected"; "" = all). Status is whitelisted and inlined.
+func (db *Database) GetUploadsFiltered(ctx context.Context, limit int, offset int, userID string, search string, sortBy string, sortOrder string, status string) ([]Upload, error) {
 	if limit <= 0 {
 		limit = 100
 	}
@@ -203,6 +213,11 @@ func (db *Database) GetUploadsPaginated(ctx context.Context, limit int, offset i
 		}
 	}
 
+	switch status {
+	case "held", "accepted", "rejected":
+		whereConditions = append(whereConditions, "COALESCE(u.status, 'accepted') = '"+status+"'")
+	}
+
 	// Build the base query - read detector directly from uploads table
 	// LEFT JOIN with users to get internal user info
 	baseSelect := `
@@ -216,7 +231,8 @@ func (db *Database) GetUploadsPaginated(ctx context.Context, limit int, offset i
 		       COALESCE(u.detector, '') as detector, u.internal_user_id,
 		       usr.username as internal_username, usr.email as internal_email,
 		       COALESCE(u.name, '') as name, COALESCE(u.notes, '') as notes,
-		       COALESCE(u.comment, '') as comment
+		       COALESCE(u.comment, '') as comment,
+		       COALESCE(u.status, 'accepted'), COALESCE(u.hold_reasons, ''), COALESCE(u.hold_high, 0)
 		FROM uploads u
 		LEFT JOIN users usr ON u.internal_user_id = usr.id::text`
 	} else {
@@ -227,7 +243,8 @@ func (db *Database) GetUploadsPaginated(ctx context.Context, limit int, offset i
 		       COALESCE(u.detector, '') as detector, u.internal_user_id,
 		       usr.username as internal_username, usr.email as internal_email,
 		       COALESCE(u.name, '') as name, COALESCE(u.notes, '') as notes,
-		       COALESCE(u.comment, '') as comment
+		       COALESCE(u.comment, '') as comment,
+		       COALESCE(u.status, 'accepted'), COALESCE(u.hold_reasons, ''), COALESCE(u.hold_high, 0)
 		FROM uploads u
 		LEFT JOIN users usr ON u.internal_user_id = CAST(usr.id AS TEXT)`
 	}
@@ -295,15 +312,18 @@ func (db *Database) GetUploadsPaginated(ctx context.Context, limit int, offset i
 		var u Upload
 		var source, sourceID, sourceURL, userID, username, detector, internalUserID, internalUsername, internalEmail *string
 		var name, notes, comment *string
+		var holdHigh int
 		err := rows.Scan(
 			&u.ID, &u.Filename, &u.FileType, &u.TrackID,
 			&u.FileSize, &u.UploadIP, &u.CreatedAt, &u.RecordingDate,
 			&source, &sourceID, &sourceURL, &userID, &username, &detector, &internalUserID,
 			&internalUsername, &internalEmail, &name, &notes, &comment,
+			&u.Status, &u.HoldReasons, &holdHigh,
 		)
 		if err != nil {
 			continue
 		}
+		u.HoldHigh = holdHigh != 0
 		if source != nil {
 			u.Source = *source
 		}
@@ -558,10 +578,20 @@ func (db *Database) GetLatestImportDate(ctx context.Context, sourceType string) 
 
 // CountUploads returns the total number of uploads, optionally filtered by user_id and search term
 func (db *Database) CountUploads(ctx context.Context, userID string, search string) (int, error) {
+	return db.CountUploadsFiltered(ctx, userID, search, "")
+}
+
+// CountUploadsFiltered is CountUploads plus the optional status filter.
+func (db *Database) CountUploadsFiltered(ctx context.Context, userID string, search string, status string) (int, error) {
 	var query string
 	var args []interface{}
 	var whereConditions []string
 	paramCount := 0
+
+	switch status {
+	case "held", "accepted", "rejected":
+		whereConditions = append(whereConditions, "COALESCE(status, 'accepted') = '"+status+"'")
+	}
 
 	// Build WHERE conditions
 	if userID != "" {

@@ -2056,6 +2056,12 @@ func (db *Database) ensureUploadsMetadataColumns(dbType string) error {
 		{name: "safecast_import_id", def: "safecast_import_id TEXT"},
 		{name: "submitted_to_safecast_at", def: "submitted_to_safecast_at TIMESTAMPTZ"},
 		{name: "safecast_submit_error", def: "safecast_submit_error TEXT"},
+		{name: "status", def: "status TEXT"},                 // NULL = accepted (legacy rows)
+		{name: "hold_reasons", def: "hold_reasons TEXT"},     // comma-separated uploadrules codes
+		{name: "hold_high", def: "hold_high INTEGER"},        // 1 = high-radiation alert
+		{name: "hold_lat", def: "hold_lat DOUBLE PRECISION"}, // median position, for corroboration
+		{name: "hold_lon", def: "hold_lon DOUBLE PRECISION"},
+		{name: "hold_p99", def: "hold_p99 DOUBLE PRECISION"}, // p99 dose rate (uSv/h)
 	}
 
 	switch strings.ToLower(dbType) {

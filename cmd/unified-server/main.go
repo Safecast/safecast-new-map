@@ -583,6 +583,7 @@ func main() {
 			UseTLS:   true,
 		}
 		emailSender = email.NewSender(emailConfig)
+		holdMailer = emailSender
 
 		// Initialize auth manager
 		authManager = &auth.Manager{
@@ -1219,6 +1220,7 @@ func main() {
 		AdminImportByIDHandler:            adminImportByIDHandler,
 		AdminUpdateTrackHandler:           adminUpdateTrackHandler,
 		AdminUpdateUploadHandler:          adminUpdateUploadHandler,
+		AdminReviewUploadHandler:          adminReviewUploadHandler,
 		AdminImportSafecastMetaHandler:    adminImportSafecastMetadataHandler,
 		AdminCacheHandler:                 adminCacheHandler,
 		AdminMCPDataHandler:               adminMCPDataAPIHandler,

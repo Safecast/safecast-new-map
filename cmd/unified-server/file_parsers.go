@@ -22,6 +22,7 @@ import (
 	"safecast-new-map/pkg/database"
 	"safecast-new-map/pkg/mapimport"
 	"safecast-new-map/pkg/spectrum"
+	"safecast-new-map/pkg/uploadrules"
 )
 
 func processBGeigieZenFile(
@@ -30,21 +31,36 @@ func processBGeigieZenFile(
 	db *database.Database,
 	dbType string,
 ) (database.Bounds, string, error) {
+	return processBGeigieLog(file, trackID, db, dbType, false)
+}
+
+// processBGeigieUpload is processBGeigieZenFile plus the hold-for-review rules.
+// Use it for user uploads; fetcher imports and admin approvals skip the rules.
+func processBGeigieUpload(
+	file multipart.File,
+	trackID string,
+	db *database.Database,
+	dbType string,
+) (database.Bounds, string, error) {
+	return processBGeigieLog(file, trackID, db, dbType, true)
+}
+
+// parseBGeigieLines reads a bGeigie log into markers plus the line-level stats
+// the upload rules need. It touches no database.
+func parseBGeigieLines(file io.Reader, trackID string) (markers []database.Marker, stats uploadrules.Stats, parsed, skipped int, err error) {
 	logT(trackID, "BGEIGIE", "▶ start (stream)")
 
 	sc := bufio.NewScanner(file)
 	sc.Buffer(make([]byte, 0, 64*1024), 2*1024*1024)
 
 	const cpmPerMicroSv = 334.0
-	markers := make([]database.Marker, 0, 4096)
+	markers = make([]database.Marker, 0, 4096)
 
 	// Extract header information for detector field
 	var formatVersion string
 	var deviceID string
 	var deviceName string
 
-	parsed := 0
-	skipped := 0
 	for sc.Scan() {
 		line := strings.TrimSpace(sc.Text())
 
@@ -85,9 +101,17 @@ func processBGeigieZenFile(
 			line = line[:i]
 		}
 		p := strings.Split(line, ",")
+		stats.DataLines++
 		if len(p) < 6 { // need at least up to CPMvalid
+			stats.BadLines++
 			skipped++
 			continue
+		}
+		if len(p) > 6 && strings.TrimSpace(p[6]) != "A" {
+			stats.CPMInvalid++
+		}
+		if len(p) > 12 && strings.TrimSpace(p[12]) != "A" {
+			stats.GPSInvalid++
 		}
 
 		// Extract device ID from first data line (field 1): $BNRDD,0208,... or $CZRDD,0486,...
@@ -134,6 +158,12 @@ func processBGeigieZenFile(
 			lon = parseBGeigieCoord(p[7])
 		}
 
+		if ts == 0 {
+			stats.BadLines++
+		}
+		if ts != 0 && lat == 0 && lon == 0 {
+			stats.NoLocation++
+		}
 		if ts == 0 || (lat == 0 && lon == 0) {
 			skipped++
 			continue
@@ -179,11 +209,32 @@ func processBGeigieZenFile(
 		})
 		parsed++
 	}
-	if err := sc.Err(); err != nil {
+	if err = sc.Err(); err != nil {
+		return nil, stats, parsed, skipped, err
+	}
+	return markers, stats, parsed, skipped, nil
+}
+
+func processBGeigieLog(
+	file io.Reader,
+	trackID string,
+	db *database.Database,
+	dbType string,
+	applyRules bool,
+) (database.Bounds, string, error) {
+	markers, stats, parsed, skipped, err := parseBGeigieLines(file, trackID)
+	if err != nil {
 		return database.Bounds{}, trackID, err
 	}
 	if len(markers) == 0 {
 		return database.Bounds{}, trackID, fmt.Errorf("no valid bGeigie data points found (parsed=%d skipped=%d)", parsed, skipped)
+	}
+
+	if applyRules {
+		if held := evaluateHold(markers, stats, trackID, db); held != nil {
+			logT(trackID, "BGEIGIE", "⏸ held for review: %s", strings.Join(held.Reasons, ","))
+			return database.Bounds{}, trackID, held
+		}
 	}
 
 	bbox, trackID, err := processAndStoreMarkers(markers, trackID, db, dbType)
