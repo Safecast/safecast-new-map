@@ -152,7 +152,10 @@ func searchAreaDB(ctx context.Context, minLat, maxLat, minLon, maxLon float64, l
 			m.trackid, m.has_spectrum,
 			u.user_id AS uploader_user_id, COALESCE(NULLIF(u.username,''), usr.username) AS uploader_username
 		FROM markers m
-		LEFT JOIN uploads u ON u.track_id = m.trackid
+		LEFT JOIN LATERAL (
+			SELECT user_id, username, internal_user_id FROM uploads
+			WHERE track_id = m.trackid ORDER BY id LIMIT 1
+		) u ON true
 		LEFT JOIN users usr ON u.internal_user_id = usr.id::text
 		WHERE m.geom && ST_MakeEnvelope($1, $2, $3, $4, 4326)
 		  AND ($6::bigint = 0 OR m.date >= $6)
