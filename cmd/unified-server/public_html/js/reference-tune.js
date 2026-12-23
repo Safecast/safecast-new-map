@@ -191,8 +191,8 @@
 
     var style = document.createElement('style');
     style.textContent = [
-      '#reference-tune { position: fixed; top: 190px; left: 10px; z-index: 1100; box-sizing: border-box;',
-      'width: 230px; max-height: calc(100vh - 210px); overflow: auto; padding: 12px;',
+      '#reference-tune { position: fixed; bottom: 74px; left: 10px; z-index: 1100; box-sizing: border-box;',
+      'width: 230px; max-height: calc(100vh - 160px); overflow: auto; padding: 12px;',
       'background: rgba(255,255,255,0.96); color: #1b242b; border: 1px solid #c5ced6;',
       'border-radius: 8px; box-shadow: 0 8px 24px rgba(0,0,0,0.18);',
       'font: 12px/1.4 system-ui, sans-serif; }',
@@ -537,7 +537,7 @@
       btn.type = 'button';
       btn.id = 'reference-tune-open';
       btn.textContent = 'Map style';
-      btn.style.cssText = 'position:fixed;top:156px;left:10px;z-index:1100;padding:4px 10px;font:12px system-ui,sans-serif;border-radius:6px;border:1px solid #c5ced6;background:rgba(255,255,255,0.96);color:#1b242b;cursor:pointer;';
+      btn.style.cssText = 'position:fixed;bottom:40px;left:10px;z-index:1100;padding:4px 10px;font:12px system-ui,sans-serif;border-radius:6px;border:1px solid #c5ced6;background:rgba(255,255,255,0.96);color:#1b242b;cursor:pointer;';
       btn.addEventListener('click', function () {
         if (!closePanel()) mount(api);
       });
