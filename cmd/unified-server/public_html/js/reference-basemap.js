@@ -18,8 +18,8 @@
 (function () {
   var REFERENCE = {
     earth: { land: '', water: '', park: '', building: '' },
-    palette: 'contrast',
-    base: 'theme',
+    palette: 'map',
+    base: 'bright',
     roadCasing: '#1b242b',
     roadInner: '#ffffff',
     minorRoad: '#161616',
