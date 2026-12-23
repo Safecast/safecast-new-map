@@ -21,7 +21,9 @@
   var REFERENCE = {
     earth: { land: '', water: '', park: '', building: '' },
     // The same four fills while the dark map is showing. Empty keeps the dark style's own colors.
-    earthDark: { land: '', water: '', park: '', building: '' },
+    earthDark: { land: '#1d232b', water: '#123552', park: '#1a3028', building: '#2b333d' },
+    // Light place names with a dark rim on the dark map. false keeps the style's own label colors.
+    darkLabels: true,
     palette: 'map',
     base: 'bright',
     roadCasing: '#1b242b',
@@ -475,11 +477,25 @@
     return shell;
   }
 
+  var DARK_LABEL_TEXT = '#e8eef4';
+  var DARK_LABEL_HALO = 'rgba(8,12,18,0.92)';
+
+  // Place names in the dark style are dim gray on near-black. Returns true when applied.
+  function brightenLabel(paint) {
+    var ref = currentRef();
+    if (!ref.darkLabels || !darkNow(ref) || !paint) return false;
+    paint['text-color'] = DARK_LABEL_TEXT;
+    paint['text-halo-color'] = DARK_LABEL_HALO;
+    paint['text-halo-width'] = Math.max(ref.labelHalo, 1.4);
+    return true;
+  }
+
   function strengthenLabel(layer, theme) {
     if (layer.type !== 'symbol') return;
     var paint = layer.paint || {};
     layer.paint = paint;
     markVisible(layer, 'labels');
+    if (brightenLabel(layer.paint)) return;
     if (currentRef().palette === 'map') return;
     if (!paint['text-color']) return;
     // The halo color follows the theme. The width is the one volunteers tune.
@@ -702,7 +718,11 @@
       var role = roleOf(layer);
       if (!role) return;
       if (role === 'labels') {
-        if (!keepStyle && gl.getPaintProperty(layer.id, 'text-color')) setPaint(layer.id, 'text-halo-width', ref.labelHalo);
+        if (ref.darkLabels && darkNow(ref)) {
+          setPaint(layer.id, 'text-color', DARK_LABEL_TEXT);
+          setPaint(layer.id, 'text-halo-color', DARK_LABEL_HALO);
+          setPaint(layer.id, 'text-halo-width', Math.max(ref.labelHalo, 1.4));
+        } else if (!keepStyle && gl.getPaintProperty(layer.id, 'text-color')) setPaint(layer.id, 'text-halo-width', ref.labelHalo);
         setVis(layer.id, visibility(ref, 'labels'));
         return;
       }

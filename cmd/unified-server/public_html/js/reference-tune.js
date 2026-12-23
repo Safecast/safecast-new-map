@@ -10,9 +10,10 @@
 
   // Built-in presets only list what differs from the file defaults.
   var BUILTIN = [
-    { name: 'Map colors (follows theme)', ref: { palette: 'map', base: 'bright', earth: BLANK, earthDark: BLANK } },
-    { name: 'Contrast', ref: { palette: 'contrast', base: 'theme', earth: BLANK, earthDark: BLANK } },
-    { name: 'Dark', ref: { palette: 'map', base: 'dark', earth: BLANK, earthDark: BLANK } },
+    { name: 'Map colors (follows theme)', ref: { palette: 'map', base: 'bright', earth: BLANK } },
+    { name: 'Contrast', ref: { palette: 'contrast', base: 'theme', earth: BLANK, earthDark: BLANK, darkLabels: false } },
+    { name: 'Dark (plain)', ref: { palette: 'map', base: 'dark', earth: BLANK, earthDark: BLANK, darkLabels: false } },
+    { name: 'Dark (clear)', ref: { palette: 'map', base: 'dark', earth: BLANK } },
     { name: 'Night blue', ref: { palette: 'map', base: 'dark', earth: BLANK, earthDark: { land: '#0b1220', water: '#0a2a4a', park: '#0f2a22', building: '#1a2536' } } },
     { name: 'Soft paper', ref: { palette: 'map', base: 'bright', earth: { land: '#f4efe4', water: '#bcd7e6', park: '#d8e4c8', building: '#e6dccb' }, earthDark: BLANK } }
   ];
@@ -153,6 +154,7 @@
       'var REFERENCE = {',
       '  earth: { land: ' + quote(earth.land) + ', water: ' + quote(earth.water) + ', park: ' + quote(earth.park) + ', building: ' + quote(earth.building) + ' },',
       '  earthDark: { land: ' + quote(dark.land) + ', water: ' + quote(dark.water) + ', park: ' + quote(dark.park) + ', building: ' + quote(dark.building) + ' },',
+      '  darkLabels: ' + (ref.darkLabels !== false) + ',',
       '  palette: ' + quote(ref.palette) + ',',
       '  base: ' + quote(ref.base) + ',',
       '  roadCasing: ' + quote(ref.roadCasing) + ',',
@@ -358,7 +360,6 @@
       working.palette = mode;
       working.base = mode === 'map' ? 'bright' : 'theme';
       working.earth = { land: '', water: '', park: '', building: '' };
-      working.earthDark = { land: '', water: '', park: '', building: '' };
       markPalette();
       publish();
       watchEarth();
