@@ -193,17 +193,18 @@
     style.textContent = [
       '#reference-tune { position: fixed; bottom: 74px; left: 10px; z-index: 1100; box-sizing: border-box;',
       'width: 230px; max-height: calc(100vh - 160px); overflow: auto; padding: 12px;',
-      'background: rgba(255,255,255,0.96); color: #1b242b; border: 1px solid #c5ced6;',
+      'background: var(--modal-bg, #fff); color: var(--modal-text, #1b242b); border: 1px solid rgba(128,128,128,0.45);',
       'border-radius: 8px; box-shadow: 0 8px 24px rgba(0,0,0,0.18);',
       'font: 12px/1.4 system-ui, sans-serif; }',
       '#reference-tune h2 { margin: 0 0 4px; font-size: 13px; }',
-      '#reference-tune p { margin: 0 0 8px; color: #4a5964; }',
+      '#reference-tune p { margin: 0 0 8px; opacity: 0.8; }',
       '#reference-tune label { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 4px 0; }',
-      '#reference-tune input[type="color"] { width: 36px; height: 22px; padding: 0; border: 1px solid #c5ced6; background: #fff; }',
+      '#reference-tune input[type="color"] { width: 36px; height: 22px; padding: 0; border: 1px solid rgba(128,128,128,0.45); background: transparent; }',
       '#reference-tune input[type="range"] { width: 108px; }',
       '#reference-tune .actions, #reference-tune .palette { display: flex; gap: 8px; margin-top: 8px; }',
       '#reference-tune button { flex: 1; }',
-      '#reference-tune button.on { font-weight: 700; outline: 2px solid #1b242b; }',
+      '#reference-tune button.on { font-weight: 700; outline: 2px solid var(--link-color, #1b242b); }',
+      '#reference-tune button, #reference-tune select, #reference-tune input[type="text"] { background: var(--control-bg-hover, #fff); color: inherit; border: 1px solid rgba(128,128,128,0.45); border-radius: 4px; padding: 3px 6px; font: inherit; }',
       '#reference-tune select, #reference-tune input[type="text"] { flex: 1; min-width: 0; }',
       '#reference-tune .note { min-height: 1.2em; margin: 6px 0 0; }'
     ].join('');
@@ -537,7 +538,13 @@
       btn.type = 'button';
       btn.id = 'reference-tune-open';
       btn.textContent = 'Map style';
-      btn.style.cssText = 'position:fixed;bottom:40px;left:10px;z-index:1100;padding:4px 10px;font:12px system-ui,sans-serif;border-radius:6px;border:1px solid #c5ced6;background:rgba(255,255,255,0.96);color:#1b242b;cursor:pointer;';
+      var btnCss = document.createElement('style');
+      btnCss.textContent = '#reference-tune-open { position: fixed; bottom: 40px; left: 10px; z-index: 1100; padding: 6px 12px; ' +
+        'font: 600 13px system-ui, sans-serif; border-radius: 6px; cursor: pointer; color: var(--modal-text, #333); ' +
+        'background: var(--control-bg, rgba(255,255,255,0.25)); border: 2px solid rgba(128,128,128,0.45); ' +
+        '-webkit-backdrop-filter: blur(4px); backdrop-filter: blur(4px); } ' +
+        '#reference-tune-open:hover { background: var(--control-bg-hover, rgba(255,255,255,0.35)); }';
+      document.head.appendChild(btnCss);
       btn.addEventListener('click', function () {
         if (!closePanel()) mount(api);
       });
