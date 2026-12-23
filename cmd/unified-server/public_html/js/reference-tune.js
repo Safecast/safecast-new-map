@@ -545,11 +545,35 @@
         '-webkit-backdrop-filter: blur(4px); backdrop-filter: blur(4px); } ' +
         '#reference-tune-open:hover { background: var(--control-bg-hover, rgba(255,255,255,0.35)); }';
       document.head.appendChild(btnCss);
+      // Sit just right of the OpenStreetMap / Google Satellite box. The panel opens under the button.
+      function place() {
+        var anchor = document.querySelector('.leaflet-control-layers');
+        var panelEl = document.getElementById('reference-tune');
+        if (!anchor) return;
+        var r = anchor.getBoundingClientRect();
+        if (!r.width) return;
+        btn.style.top = Math.round(r.top) + 'px';
+        btn.style.left = Math.round(r.right + 8) + 'px';
+        btn.style.bottom = 'auto';
+        if (panelEl) {
+          var b = btn.getBoundingClientRect();
+          panelEl.style.top = Math.round(b.bottom + 6) + 'px';
+          panelEl.style.left = Math.round(b.left) + 'px';
+          panelEl.style.bottom = 'auto';
+          panelEl.style.maxHeight = 'calc(100vh - ' + Math.round(b.bottom + 22) + 'px)';
+        }
+      }
       btn.addEventListener('click', function () {
-        if (!closePanel()) mount(api);
+        if (!closePanel()) { mount(api); place(); }
       });
       document.body.appendChild(btn);
-      if (tune) mount(api);
+      place();
+      window.addEventListener('resize', place);
+      var anchorEl = document.querySelector('.leaflet-control-layers');
+      if (anchorEl && window.ResizeObserver) new ResizeObserver(place).observe(anchorEl);
+      // Controls can finish drawing after this script runs.
+      [300, 1000, 2500].forEach(function (ms) { setTimeout(place, ms); });
+      if (tune) { mount(api); place(); }
     }, 50);
   }
 
