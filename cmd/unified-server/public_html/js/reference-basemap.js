@@ -12,12 +12,16 @@
 // Earth is the ground under the radiation tiles. An empty earth color keeps
 // whatever the OpenFreeMap style drew. "contrast" is the gray map with
 // black-and-white lines, so a dose color cannot hide a road. "map" with
-// base "bright" is OpenFreeMap's colored style, left as published.
+// base "bright" is OpenFreeMap's colored style, left as published; it
+// switches to OpenFreeMap's dark style when the page is in dark mode. Base
+// "dark" keeps the dark style in either mode.
 // Above the radiation raster the stack is coast, rivers, roads and rails,
 // borders, then labels. Open the map with ?tune=1 to try other values.
 (function () {
   var REFERENCE = {
     earth: { land: '', water: '', park: '', building: '' },
+    // The same four fills while the dark map is showing. Empty keeps the dark style's own colors.
+    earthDark: { land: '', water: '', park: '', building: '' },
     palette: 'map',
     base: 'bright',
     roadCasing: '#1b242b',
@@ -192,12 +196,12 @@
         return;
       }
       if (key === 'base') {
-        if (next.base === 'bright' || next.base === 'theme') base.base = next.base;
+        if (next.base === 'bright' || next.base === 'theme' || next.base === 'dark') base.base = next.base;
         return;
       }
-      if (key === 'earth' || key === 'lineWidth' || key === 'haloWidth' || key === 'show') {
+      if (key === 'earth' || key === 'earthDark' || key === 'lineWidth' || key === 'haloWidth' || key === 'show') {
         Object.keys(base[key]).forEach(function (sub) {
-          if (next[key][sub] != null) base[key][sub] = next[key][sub];
+          if (next[key] && next[key][sub] != null) base[key][sub] = next[key][sub];
         });
         return;
       }
@@ -247,9 +251,19 @@
     return '';
   }
 
+  function darkNow(ref) {
+    return ref.base === 'dark' || themeNow() === 'dark';
+  }
+
+  // The fills that apply to the map showing right now.
+  function earthOf(ref) {
+    return darkNow(ref) ? ref.earthDark : ref.earth;
+  }
+
   function paintEarthOn(layer) {
     var role = earthRole(layer);
-    var color = role && currentRef().earth && currentRef().earth[role];
+    var earthSet = earthOf(currentRef());
+    var color = role && earthSet && earthSet[role];
     if (!color) return;
     layer.paint = layer.paint || {};
     layer.paint[layer.type === 'background' ? 'background-color' : 'fill-color'] = color;
@@ -306,15 +320,16 @@
   }
 
   function styleURL() {
-    if (currentRef().base === 'bright') return BRIGHT_STYLE;
-    return themeNow() === 'dark' ? DARK_STYLE : LIGHT_STYLE;
+    var ref = currentRef();
+    if (darkNow(ref)) return DARK_STYLE;
+    return ref.base === 'bright' ? BRIGHT_STYLE : LIGHT_STYLE;
   }
 
-  // Theme is ignored while the colored style is selected, so the light/dark
-  // switch does not swap that trial back to the gray map.
+  // Colored base: bright in light mode, dark in dark mode. A forced-dark base
+  // ignores the page theme.
   function styleSignature() {
     var ref = currentRef();
-    var theme = ref.base === 'bright' ? 'bright' : themeNow();
+    var theme = darkNow(ref) ? 'dark' : (ref.base === 'bright' ? 'bright' : 'light');
     return theme + '|' + ref.palette;
   }
 
@@ -681,7 +696,8 @@
         return;
       }
       var ground = earthRole(layer);
-      var earth = ground && ref.earth && ref.earth[ground];
+      var earthSet = earthOf(ref);
+      var earth = ground && earthSet && earthSet[ground];
       if (earth) setPaint(layer.id, layer.type === 'background' ? 'background-color' : 'fill-color', earth);
       var role = roleOf(layer);
       if (!role) return;
@@ -720,6 +736,7 @@
     var keys = ['land', 'water', 'park', 'building'];
     for (var i = 0; i < keys.length; i++) {
       if (prev.earth[keys[i]] && !next.earth[keys[i]]) return true;
+      if (prev.earthDark[keys[i]] && !next.earthDark[keys[i]]) return true;
     }
     return false;
   }
@@ -861,10 +878,12 @@
     reference: function () { return cloneRef(REFERENCE); },
     current: function () { return cloneRef(activeReference); },
     earthColor: function (role) {
-      var chosen = activeReference.earth && activeReference.earth[role];
+      var set = earthOf(activeReference);
+      var chosen = set && set[role];
       return chosen || firstEarthColor(role);
     },
     whenApplied: function (fn) { referenceApplied = fn; },
+    darkNow: function () { return darkNow(activeReference); },
     applyReference: function (next) { applyReference(next); },
     setRadiation: function (url, visible) {
       radiationVisible = !!visible;

@@ -1,8 +1,34 @@
-// Preview-only controls for the REFERENCE object in reference-basemap.js.
-// To remove this panel, delete this file and the reference-tune.js script tag
+// Map style panel for the REFERENCE object in reference-basemap.js.
+// The "Map style" button (or ?tune=1) opens it. Choices are kept in this
+// browser, so they apply on every visit. Presets are built in or saved by the user.
+// To remove it, delete this file and the reference-tune.js script tag
 // in map.html. Nothing else refers to it, and the map keeps the file defaults.
 (function () {
   var STORE = 'safecastReferenceTune';
+  var PRESETS = 'safecastReferencePresets';
+  var BLANK = { land: '', water: '', park: '', building: '' };
+
+  // Built-in presets only list what differs from the file defaults.
+  var BUILTIN = [
+    { name: 'Map colors (follows theme)', ref: { palette: 'map', base: 'bright', earth: BLANK, earthDark: BLANK } },
+    { name: 'Contrast', ref: { palette: 'contrast', base: 'theme', earth: BLANK, earthDark: BLANK } },
+    { name: 'Dark', ref: { palette: 'map', base: 'dark', earth: BLANK, earthDark: BLANK } },
+    { name: 'Night blue', ref: { palette: 'map', base: 'dark', earth: BLANK, earthDark: { land: '#0b1220', water: '#0a2a4a', park: '#0f2a22', building: '#1a2536' } } },
+    { name: 'Soft paper', ref: { palette: 'map', base: 'bright', earth: { land: '#f4efe4', water: '#bcd7e6', park: '#d8e4c8', building: '#e6dccb' }, earthDark: BLANK } }
+  ];
+
+  function userPresets() {
+    try {
+      var list = JSON.parse(localStorage.getItem(PRESETS) || '[]');
+      return Array.isArray(list) ? list.filter(function (p) { return p && p.name && p.ref; }) : [];
+    } catch (err) {
+      return [];
+    }
+  }
+
+  function writePresets(list) {
+    try { localStorage.setItem(PRESETS, JSON.stringify(list)); } catch (err) {}
+  }
 
   var EARTH = [
     ['land', 'Land'],
@@ -46,7 +72,7 @@
 
   function savedCopy() {
     try {
-      var raw = sessionStorage.getItem(STORE);
+      var raw = localStorage.getItem(STORE);
       return raw ? JSON.parse(raw) : null;
     } catch (err) {
       return null;
@@ -54,11 +80,11 @@
   }
 
   function remember(ref) {
-    try { sessionStorage.setItem(STORE, JSON.stringify(ref)); } catch (err) {}
+    try { localStorage.setItem(STORE, JSON.stringify(ref)); } catch (err) {}
   }
 
   function forget() {
-    try { sessionStorage.removeItem(STORE); } catch (err) {}
+    try { localStorage.removeItem(STORE); } catch (err) {}
   }
 
   function channel(n) {
@@ -122,9 +148,11 @@
     var halo = ref.haloWidth;
     var show = ref.show;
     var earth = ref.earth;
+    var dark = ref.earthDark;
     return [
       'var REFERENCE = {',
       '  earth: { land: ' + quote(earth.land) + ', water: ' + quote(earth.water) + ', park: ' + quote(earth.park) + ', building: ' + quote(earth.building) + ' },',
+      '  earthDark: { land: ' + quote(dark.land) + ', water: ' + quote(dark.water) + ', park: ' + quote(dark.park) + ', building: ' + quote(dark.building) + ' },',
       '  palette: ' + quote(ref.palette) + ',',
       '  base: ' + quote(ref.base) + ',',
       '  roadCasing: ' + quote(ref.roadCasing) + ',',
@@ -161,8 +189,8 @@
 
     var style = document.createElement('style');
     style.textContent = [
-      '#reference-tune { position: fixed; top: 156px; left: 10px; z-index: 1100; box-sizing: border-box;',
-      'width: 230px; max-height: calc(100vh - 176px); overflow: auto; padding: 12px;',
+      '#reference-tune { position: fixed; top: 190px; left: 10px; z-index: 1100; box-sizing: border-box;',
+      'width: 230px; max-height: calc(100vh - 210px); overflow: auto; padding: 12px;',
       'background: rgba(255,255,255,0.96); color: #1b242b; border: 1px solid #c5ced6;',
       'border-radius: 8px; box-shadow: 0 8px 24px rgba(0,0,0,0.18);',
       'font: 12px/1.4 system-ui, sans-serif; }',
@@ -174,16 +202,18 @@
       '#reference-tune .actions, #reference-tune .palette { display: flex; gap: 8px; margin-top: 8px; }',
       '#reference-tune button { flex: 1; }',
       '#reference-tune button.on { font-weight: 700; outline: 2px solid #1b242b; }',
+      '#reference-tune select, #reference-tune input[type="text"] { flex: 1; min-width: 0; }',
       '#reference-tune .note { min-height: 1.2em; margin: 6px 0 0; }'
     ].join('');
+    style.id = 'reference-tune-style';
     document.head.appendChild(style);
 
     var panel = document.createElement('aside');
     panel.id = 'reference-tune';
     var title = document.createElement('h2');
-    title.textContent = 'Reference';
+    title.textContent = 'Map style';
     var intro = document.createElement('p');
-    intro.textContent = 'Land and water sit under the dose colors. Contrast keeps the gray map and the black-and-white lines. Map colors loads the colored map and leaves its colors alone.';
+    intro.textContent = 'Pick a preset, then adjust. Land and water sit under the dose colors. The fills below apply to the map showing now (light or dark). Your choices stay in this browser.';
     panel.appendChild(title);
     panel.appendChild(intro);
 
@@ -192,16 +222,99 @@
       remember(working);
     }
 
+    function loadPreset(ref) {
+      working = api.applyReference(ref) || api.current();
+      remember(working);
+      panel.remove();
+      style.remove();
+      mount(api);
+    }
+
+    var presetRow = document.createElement('div');
+    presetRow.className = 'palette';
+    var presetSelect = document.createElement('select');
+    presetSelect.setAttribute('aria-label', 'Preset');
+    function fillPresets() {
+      presetSelect.innerHTML = '';
+      var first = document.createElement('option');
+      first.value = '';
+      first.textContent = 'Preset…';
+      presetSelect.appendChild(first);
+      BUILTIN.forEach(function (p, i) {
+        var o = document.createElement('option');
+        o.value = 'b' + i;
+        o.textContent = p.name;
+        presetSelect.appendChild(o);
+      });
+      userPresets().forEach(function (p, i) {
+        var o = document.createElement('option');
+        o.value = 'u' + i;
+        o.textContent = '★ ' + p.name;
+        presetSelect.appendChild(o);
+      });
+    }
+    fillPresets();
+    presetSelect.addEventListener('change', function () {
+      var v = presetSelect.value;
+      if (!v) return;
+      var pick = v.charAt(0) === 'b' ? BUILTIN[+v.slice(1)] : userPresets()[+v.slice(1)];
+      if (pick) loadPreset(pick.ref);
+    });
+    presetRow.appendChild(presetSelect);
+    var delPreset = document.createElement('button');
+    delPreset.type = 'button';
+    delPreset.textContent = 'Delete';
+    delPreset.addEventListener('click', function () {
+      var v = presetSelect.value;
+      if (!v || v.charAt(0) !== 'u') { note.textContent = 'Pick one of your ★ presets to delete'; return; }
+      var list = userPresets();
+      list.splice(+v.slice(1), 1);
+      writePresets(list);
+      fillPresets();
+      note.textContent = 'Deleted';
+    });
+    presetRow.appendChild(delPreset);
+    panel.appendChild(presetRow);
+
+    var saveRow = document.createElement('div');
+    saveRow.className = 'palette';
+    var nameInput = document.createElement('input');
+    nameInput.type = 'text';
+    nameInput.placeholder = 'Name this style';
+    nameInput.maxLength = 40;
+    var saveBtn = document.createElement('button');
+    saveBtn.type = 'button';
+    saveBtn.textContent = 'Save';
+    saveBtn.addEventListener('click', function () {
+      var name = nameInput.value.trim();
+      if (!name) { note.textContent = 'Type a name first'; return; }
+      var list = userPresets().filter(function (p) { return p.name !== name; });
+      list.push({ name: name, ref: JSON.parse(JSON.stringify(working)) });
+      writePresets(list);
+      fillPresets();
+      nameInput.value = '';
+      note.textContent = 'Saved "' + name + '"';
+    });
+    saveRow.appendChild(nameInput);
+    saveRow.appendChild(saveBtn);
+    panel.appendChild(saveRow);
+
+    function earthSet() {
+      var key = api.darkNow() ? 'earthDark' : 'earth';
+      if (!working[key]) working[key] = { land: '', water: '', park: '', building: '' };
+      return working[key];
+    }
+
     var earthInputs = {};
     EARTH.forEach(function (spec) {
       var label = field(spec[1]);
       var input = document.createElement('input');
       input.type = 'color';
       input.setAttribute('data-earth', spec[0]);
-      var shown = working.earth[spec[0]] || api.earthColor(spec[0]);
+      var shown = earthSet()[spec[0]] || api.earthColor(spec[0]);
       input.value = hexOf(shown);
       input.addEventListener('input', function () {
-        working.earth[spec[0]] = input.value;
+        earthSet()[spec[0]] = input.value;
         publish();
       });
       earthInputs[spec[0]] = input;
@@ -211,8 +324,8 @@
 
     function syncEarthInputs() {
       EARTH.forEach(function (spec) {
-        if (working.earth[spec[0]]) return;
-        var live = api.earthColor(spec[0]);
+        var own = earthSet()[spec[0]];
+        var live = own || api.earthColor(spec[0]);
         if (live) earthInputs[spec[0]].value = hexOf(live);
       });
     }
@@ -245,6 +358,7 @@
       working.palette = mode;
       working.base = mode === 'map' ? 'bright' : 'theme';
       working.earth = { land: '', water: '', park: '', building: '' };
+      working.earthDark = { land: '', water: '', park: '', building: '' };
       markPalette();
       publish();
       watchEarth();
@@ -411,6 +525,22 @@
       // A refresh keeps the trial in this tab. Another visitor never sees it.
       var stored = savedCopy();
       if (stored) api.applyReference(stored);
+      function closePanel() {
+        var open = document.getElementById('reference-tune');
+        var css = document.getElementById('reference-tune-style');
+        if (open) open.remove();
+        if (css) css.remove();
+        return !!open;
+      }
+      var btn = document.createElement('button');
+      btn.type = 'button';
+      btn.id = 'reference-tune-open';
+      btn.textContent = 'Map style';
+      btn.style.cssText = 'position:fixed;top:156px;left:10px;z-index:1100;padding:4px 10px;font:12px system-ui,sans-serif;border-radius:6px;border:1px solid #c5ced6;background:rgba(255,255,255,0.96);color:#1b242b;cursor:pointer;';
+      btn.addEventListener('click', function () {
+        if (!closePanel()) mount(api);
+      });
+      document.body.appendChild(btn);
       if (tune) mount(api);
     }, 50);
   }
