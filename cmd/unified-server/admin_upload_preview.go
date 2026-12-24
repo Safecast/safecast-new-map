@@ -90,8 +90,8 @@ func adminPreviewUploadHandler(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	fmt.Fprintf(w, previewPage,
-		html.EscapeString(u.Filename), html.EscapeString(u.Filename), html.EscapeString(reasons), u.Status,
-		len(markers), stats.DataLines, stats.GPSInvalid, stats.NoLocation, stats.BadLines, actions,
+		html.EscapeString(u.Filename), html.EscapeString(u.Filename), u.Status,
+		len(markers), stats.DataLines, stats.GPSInvalid, stats.NoLocation, stats.BadLines, actions, html.EscapeString(reasons),
 		data, u.ID, pw)
 }
 
@@ -99,18 +99,22 @@ const previewPage = `<!DOCTYPE html><html><head><meta charset="utf-8"><title>Pre
 <link rel="stylesheet" href="/static/leaflet.css">
 <style>body{margin:0;font-family:sans-serif}#bar{padding:8px 12px;background:#222;color:#fff;font-size:14px}
 #bar button{color:#fff;border:0;border-radius:3px;padding:5px 12px;cursor:pointer;margin-left:6px}
-#map{position:absolute;top:64px;bottom:0;left:0;right:0}
+#why{padding:6px 12px;background:#fff3cd;color:#5c4400;font-size:14px;border-bottom:1px solid #e0a800}
+#map{position:absolute;top:92px;bottom:0;left:0;right:0}
 #legend{position:absolute;z-index:1000;bottom:20px;left:10px;background:#fff;padding:6px 10px;border-radius:4px;font-size:12px}
 i.c{display:inline-block;width:10px;height:10px;border-radius:50%%;margin-right:4px}</style></head><body>
-<div id="bar"><b>%s</b> &mdash; held: %s &nbsp;|&nbsp; status: %s &nbsp;|&nbsp; %d points (%d data lines, GPS invalid %d, no location %d, unreadable %d) <span style="float:right">%s</span></div>
+<div id="bar"><b>%s</b> &mdash; status: %s &nbsp;|&nbsp; %d points (%d data lines, GPS invalid %d, no location %d, unreadable %d) <span style="float:right">%s</span></div>
+<div id="why"><b>Why on hold:</b> %s</div>
 <div id="map"></div>
-<div id="legend"><i class="c" style="background:#2e7d32"></i>&lt;0.2 <i class="c" style="background:#f9a825"></i>0.2-0.5 <i class="c" style="background:#ef6c00"></i>0.5-1 <i class="c" style="background:#c62828"></i>&gt;1 &micro;Sv/h</div>
+<div id="legend"></div>
 <script src="/static/leaflet.js"></script>
 <script>
 const pts=%s, id=%d, pw=%q;
 const map=L.map('map');
 L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,attribution:'&copy; OpenStreetMap'}).addTo(map);
-const col=d=>d<0.2?'#2e7d32':d<0.5?'#f9a825':d<1?'#ef6c00':'#c62828';
+const S=[[0.03,0,0,139],[0.05,0,71,171],[0.08,65,105,225],[0.12,135,206,250],[0.16,0,191,255],[0.23,0,255,255],[0.31,64,224,208],[0.43,147,112,219],[0.60,186,85,211],[0.87,255,0,255],[1.31,255,20,147],[2.13,255,0,0],[3.99,255,69,0],[10.09,255,165,0],[65.54,255,255,0]];
+const col=d=>{if(d<=S[0][0])return 'rgb('+S[0].slice(1)+')';for(let i=1;i<S.length;i++){if(d<=S[i][0]){const a=S[i-1],b=S[i],f=(d-a[0])/(b[0]-a[0]);return 'rgb('+[1,2,3].map(k=>Math.round(a[k]+(b[k]-a[k])*f)).join(',')+')'}}return 'rgb('+S[S.length-1].slice(1)+')'};
+document.getElementById('legend').innerHTML='<b>&micro;Sv/h</b><br>'+S.map(x=>'<i class="c" style="background:rgb('+x.slice(1)+')"></i>'+x[0]).join(' ');
 const g=L.featureGroup();
 if(pts.length>1)L.polyline(pts.map(p=>[p.a,p.o]),{color:'#888',weight:1,opacity:.5}).addTo(g);
 pts.forEach(p=>L.circleMarker([p.a,p.o],{radius:4,color:col(p.d),fillColor:col(p.d),fillOpacity:.8,weight:1}).bindPopup(p.d.toFixed(3)+' &micro;Sv/h<br>'+p.t).addTo(g));
