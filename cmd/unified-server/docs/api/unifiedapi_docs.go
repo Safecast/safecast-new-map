@@ -4392,6 +4392,95 @@ const docTemplateunifiedapi = `{
                 }
             }
         },
+        "/tiles/{path}": {
+            "get": {
+                "description": "Serves an aggregated PNG for one XYZ tile, a probe of the winning measurement, the min and max measurement dates in a viewport, or the current realtime markers in a viewport.",
+                "produces": [
+                    "image/png"
+                ],
+                "tags": [
+                    "map"
+                ],
+                "summary": "Radiation map tile",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "aggregate/{z}/{x}/{y}.png, aggregate/probe, aggregate/span, or live",
+                        "name": "path",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Start unix time, quantized to the UTC day",
+                        "name": "from",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "End unix time, quantized to the UTC day",
+                        "name": "to",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Speed bands: a plane, c car, w walk, combined as cw",
+                        "name": "speed",
+                        "in": "query"
+                    },
+                    {
+                        "type": "number",
+                        "description": "Southern boundary for aggregate/span and live",
+                        "name": "minLat",
+                        "in": "query"
+                    },
+                    {
+                        "type": "number",
+                        "description": "Western boundary for aggregate/span and live",
+                        "name": "minLon",
+                        "in": "query"
+                    },
+                    {
+                        "type": "number",
+                        "description": "Northern boundary for aggregate/span and live",
+                        "name": "maxLat",
+                        "in": "query"
+                    },
+                    {
+                        "type": "number",
+                        "description": "Eastern boundary for aggregate/span and live",
+                        "name": "maxLon",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "PNG tile, probe JSON, date-span JSON, or realtime JSON",
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad coordinates or time window",
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    "404": {
+                        "description": "Unknown processor",
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    "500": {
+                        "description": "Render failed",
+                        "schema": {
+                            "type": "string"
+                        }
+                    }
+                }
+            }
+        },
         "/track/{id}": {
             "get": {
                 "description": "Retrieves radiation measurements recorded during a specific bGeigie drive. The path ID can be used directly from a simplemap track URL (for example /trackid/{id}). This REST endpoint returns measurement rows; statistical-only summaries (min/max/percentiles/top peaks) are available via the MCP get_track tool with stats_only=true.",

@@ -3114,6 +3114,68 @@ paths:
       summary: Stream markers for viewport
       tags:
       - map
+  /tiles/{path}:
+    get:
+      description: Serves an aggregated PNG for one XYZ tile, a probe of the winning
+        measurement, the min and max measurement dates in a viewport, or the current
+        realtime markers in a viewport.
+      parameters:
+      - description: aggregate/{z}/{x}/{y}.png, aggregate/probe, aggregate/span, or
+          live
+        in: path
+        name: path
+        required: true
+        type: string
+      - description: Start unix time, quantized to the UTC day
+        in: query
+        name: from
+        type: integer
+      - description: End unix time, quantized to the UTC day
+        in: query
+        name: to
+        type: integer
+      - description: 'Speed bands: a plane, c car, w walk, combined as cw'
+        in: query
+        name: speed
+        type: string
+      - description: Southern boundary for aggregate/span and live
+        in: query
+        name: minLat
+        type: number
+      - description: Western boundary for aggregate/span and live
+        in: query
+        name: minLon
+        type: number
+      - description: Northern boundary for aggregate/span and live
+        in: query
+        name: maxLat
+        type: number
+      - description: Eastern boundary for aggregate/span and live
+        in: query
+        name: maxLon
+        type: number
+      produces:
+      - image/png
+      responses:
+        "200":
+          description: PNG tile, probe JSON, date-span JSON, or realtime JSON
+          schema:
+            type: string
+        "400":
+          description: Bad coordinates or time window
+          schema:
+            type: string
+        "404":
+          description: Unknown processor
+          schema:
+            type: string
+        "500":
+          description: Render failed
+          schema:
+            type: string
+      summary: Radiation map tile
+      tags:
+      - map
   /track/{id}:
     get:
       description: Retrieves radiation measurements recorded during a specific bGeigie
