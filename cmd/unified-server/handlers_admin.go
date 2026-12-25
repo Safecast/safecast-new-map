@@ -93,6 +93,10 @@ func formatUploadRow(upload database.Upload, password string) string {
 	escapedDetector := template.HTMLEscapeString(upload.Detector)
 	escapedNotes := template.HTMLEscapeString(upload.Notes)
 	escapedComment := template.HTMLEscapeString(upload.Comment)
+	escapedHold := ""
+	if upload.Status == database.UploadHeld && upload.HoldReasons != "" {
+		escapedHold = template.JSEscapeString(describeHoldReasons(strings.Split(upload.HoldReasons, ",")))
+	}
 
 	// Build optional link to original Safecast import page
 	safecastLink := ""
@@ -144,7 +148,7 @@ func formatUploadRow(upload database.Upload, password string) string {
 				<td class="datetime">%s</td>
 				<td class="comment" title="%s">%s</td>
 				<td>
-					<button class="edit-btn" onclick="openEditUpload(%d,'%s','%s','%s','%s','%s','%s')">Edit</button>
+					<button class="edit-btn" onclick="openEditUpload(%d,'%s','%s','%s','%s','%s','%s','%s')">Edit</button>
 					<button class="delete-btn" onclick="deleteTrack('%s')">Delete</button>%s
 				</td>
 			</tr>`,
@@ -161,7 +165,7 @@ func formatUploadRow(upload database.Upload, password string) string {
 		upload.UploadIP,
 		uploadTime,
 		escapedComment, truncateString(upload.Comment, 40),
-		upload.ID, escapedFilename, escapedUsername, escapedDetector, recordingDateISO, escapedNotes, escapedComment,
+		upload.ID, escapedFilename, escapedUsername, escapedDetector, recordingDateISO, escapedNotes, escapedComment, escapedHold,
 		upload.TrackID,
 		safecastLink,
 	)
@@ -1126,7 +1130,7 @@ func adminUploadsHandler(w http.ResponseWriter, r *http.Request) {
 			window.location.reload();
 		}
 
-		function openEditUpload(id, filename, username, detector, recordingDate, notes, comment) {
+		function openEditUpload(id, filename, username, detector, recordingDate, notes, comment, holdReason) {
 			_editUploadID = id;
 			document.getElementById('editUploadFilename').value = filename;
 			document.getElementById('editUploadUsername').value = username;
@@ -1134,6 +1138,8 @@ func adminUploadsHandler(w http.ResponseWriter, r *http.Request) {
 			document.getElementById('editUploadRecordingDate').value = recordingDate;
 			document.getElementById('editUploadNotes').value = notes;
 			document.getElementById('editUploadComment').value = comment || '';
+			document.getElementById('editUploadHoldRow').style.display = holdReason ? '' : 'none';
+			document.getElementById('editUploadHold').value = holdReason || '';
 			document.getElementById('editUploadModal').classList.add('open');
 		}
 
@@ -1215,6 +1221,10 @@ func adminUploadsHandler(w http.ResponseWriter, r *http.Request) {
 			<input type="text" id="editUploadDetector" placeholder="e.g. LND7317">
 			<label>Recording Date</label>
 			<input type="date" id="editUploadRecordingDate">
+			<div id="editUploadHoldRow" style="display:none">
+			<label>Why on hold</label>
+			<textarea id="editUploadHold" readonly style="background:#fff3cd;color:#5c4400"></textarea>
+			</div>
 			<label>Notes</label>
 			<textarea id="editUploadNotes" placeholder="Admin notes..."></textarea>
 			<label>Comment</label>
