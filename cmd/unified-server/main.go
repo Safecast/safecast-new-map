@@ -46,6 +46,7 @@ import (
 	"safecast-new-map/pkg/logger"
 	safecastfetcher "safecast-new-map/pkg/safecast-fetcher"
 	safecastrealtime "safecast-new-map/pkg/safecast-realtime"
+	"safecast-new-map/pkg/tiles"
 )
 
 // content bundles the UI and the license texts so single-file binaries still
@@ -61,6 +62,7 @@ var doseData database.Data
 var domain = flag.String("domain", "", "Serve HTTPS on 80/443 via Let's Encrypt when a domain is provided.")
 var dbType = flag.String("db-type", "pgx", "Database driver: pgx (PostgreSQL, default), sqlite, chai, duckdb, or clickhouse")
 var dbPath = flag.String("db-path", "", "Filesystem path for chai/sqlite/duckdb databases; defaults to the working directory.")
+var tileCacheDir = flag.String("tile-cache-dir", "tile-cache", "Directory for rendered overview tiles. This is a cache, not the source database.")
 var dbConn = flag.String("db-conn", "", "Connection URI for network databases.\n  PostgreSQL: postgres://user:pass@host:5432/<database>?sslmode=verify-full\n  ClickHouse: clickhouse://user:pass@host:9000/<database>?secure=true")
 var port = flag.Int("port", 8765, "Port for running the HTTP server when not using -domain.")
 var version = flag.Bool("version", false, "Show the application version")
@@ -553,19 +555,28 @@ func main() {
 			log.Printf("DB close: %v", closeErr)
 		}
 	}()
-	if err = db.InitSchema(dbCfg); err != nil {
-		log.Fatalf("DB schema: %v", err)
-	}
-	if strings.EqualFold(driverName, "pgx") {
-		db.SyncPostgreSQLSequence(context.Background(), log.Printf)
-	}
-	queueDuckDBMaintenanceAfterImport(driverName, db, log.Printf, "startup")
+	if db.ReadOnly {
+		// The live schema is already in place. These statements CREATE, INSERT,
+		// and reindex, which a read-only session rejects before the map can listen.
+		log.Printf("database session is read-only; skipping schema setup, seeds, and index builds")
+		if strings.TrimSpace(*importTGZURLFlag) != "" || strings.TrimSpace(*importTGZFileFlag) != "" || *safecastFetcherEnabled {
+			log.Fatalf("read-only database session cannot import or fetch data")
+		}
+	} else {
+		if err = db.InitSchema(dbCfg); err != nil {
+			log.Fatalf("DB schema: %v", err)
+		}
+		if strings.EqualFold(driverName, "pgx") {
+			db.SyncPostgreSQLSequence(context.Background(), log.Printf)
+		}
+		queueDuckDBMaintenanceAfterImport(driverName, db, log.Printf, "startup")
 
-	// Seed translations into DB if empty. Tour step seeding also inserts
-	// tour.<step_key>.text rows, so run it before loading translations so the
-	// in-memory map picks up the new keys on first boot.
-	seedTranslationsDB(content, "public_html/translations.json")
-	seedTourStepsDB()
+		// Seed translations into DB if empty. Tour step seeding also inserts
+		// tour.<step_key>.text rows, so run it before loading translations so the
+		// in-memory map picks up the new keys on first boot.
+		seedTranslationsDB(content, "public_html/translations.json")
+		seedTourStepsDB()
+	}
 	loadTranslationsFromDB()
 
 	// Initialize authentication system if configured
@@ -1203,9 +1214,17 @@ func main() {
 		}
 	}
 
+	tileSvc, err := tiles.New(db, *dbType, *tileCacheDir)
+	if err != nil {
+		log.Fatalf("tile cache: %v", err)
+	}
+	tiles.Use(tileSvc)
+	tileSvc.StartWatcher(context.Background(), tiles.DefaultWatchInterval)
+
 	httpapi.Register(http.DefaultServeMux, httpapi.RegisterConfig{
 		WebServer:                         webServer,
 		APIHandler:                        apiHandler,
+		Tiles:                             tileSvc,
 		AuthManager:                       authManager,
 		DB:                                db,
 		AdminPassword:                     *adminPassword,
@@ -1298,16 +1317,18 @@ func main() {
 		}()
 	}
 
-	// асинхронные индексы в бд без блокирования основного процесса начало
-	ctxIdx, cancelIdx := context.WithCancel(context.Background())
-	defer cancelIdx()
-	// Пояснение в лог: что делаем и почему это не блокирует сервер
-	log.Printf("⏳ background index build scheduled (engine=%s). Listeners are up; pages may be slower until indexes are ready.", dbCfg.DBType)
-	// Запуск асинхронной индексации с прогрессом
-	db.EnsureIndexesAsync(ctxIdx, dbCfg, func(format string, args ...any) {
-		log.Printf(format, args...)
-	})
-	// асинхронные индексы в бд без блокирования основного процесса конец
+	if !db.ReadOnly {
+		// асинхронные индексы в бд без блокирования основного процесса начало
+		ctxIdx, cancelIdx := context.WithCancel(context.Background())
+		defer cancelIdx()
+		// Пояснение в лог: что делаем и почему это не блокирует сервер
+		log.Printf("⏳ background index build scheduled (engine=%s). Listeners are up; pages may be slower until indexes are ready.", dbCfg.DBType)
+		// Запуск асинхронной индексации с прогрессом
+		db.EnsureIndexesAsync(ctxIdx, dbCfg, func(format string, args ...any) {
+			log.Printf(format, args...)
+		})
+		// асинхронные индексы в бд без блокирования основного процесса конец
+	}
 
 	// 6. Держим main-goroutine живой
 	select {}
