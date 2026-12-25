@@ -10,7 +10,7 @@ flowchart TD
   subgraph Bin[safecast-new-map - single Go binary, systemd]
     Web[Web/API + /ogc]:::n
     MCP[MCP server<br/>mcp-go]:::n
-    Chat[Web chat /assistant]:::n
+    Chat[AI assistant /api/chat]:::n
     Fetch[Safecast fetcher + realtime]:::n
     Analytics[Analytics]:::n
   end
