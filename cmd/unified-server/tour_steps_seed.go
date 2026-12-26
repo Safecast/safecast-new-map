@@ -72,6 +72,11 @@ var defaultTourSteps = []defaultTourStep{
 		Selector: "#searchInput",
 		TextEN:   "Search for any city or address to jump straight to that location on the map.",
 	},
+	{
+		StepKey:  "map_style",
+		Selector: "#reference-tune-open",
+		TextEN:   "Change how the basemap looks. Pick a preset, then adjust the land and water colours and other options; the dose colours always stay on top. The dark basemap follows your theme, and you can save your own presets. Your choices are kept in this browser only.",
+	},
 }
 
 // seedTourStepsDB idempotently inserts the default tour steps and their
