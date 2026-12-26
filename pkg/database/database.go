@@ -16,6 +16,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/jackc/pgx/v5"
 )
 
 // Database represents the interface for interacting with the database.
@@ -796,8 +798,8 @@ func (db *Database) EnsureIndexesAsync(ctx context.Context, cfg Config, logf fun
 }
 
 // desiredIndexesPortable declares the set of indexes we want to have for each engine.
-// Keep SQL portable: only CREATE {UNIQUE} INDEX IF NOT EXISTS on plain columns.
-// We intentionally avoid engine-specific syntax and rely on background creation.
+// Keep definitions portable where possible. PostgreSQL can build indexes
+// concurrently because the worker executes each statement outside a transaction.
 func desiredIndexesPortable(dbType string) []struct{ name, sql string } {
 	low := strings.ToLower(dbType)
 	switch low {
@@ -847,6 +849,10 @@ func desiredIndexesPortable(dbType string) []struct{ name, sql string } {
 				`CREATE INDEX IF NOT EXISTS idx_realtime_device_fetched_desc ON realtime_measurements (device_id, fetched_at DESC)`},
 			{"idx_realtime_bounds",
 				`CREATE INDEX IF NOT EXISTS idx_realtime_bounds ON realtime_measurements (lat, lon, fetched_at)`},
+			// GetLatestRealtimeByBounds filters by measurement time even at world zoom.
+			// Keep sensor writes flowing while indexing existing history.
+			{"idx_realtime_measured_at",
+				`CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_realtime_measured_at ON realtime_measurements (measured_at)`},
 		}
 
 	case "duckdb":
@@ -3296,7 +3302,15 @@ ORDER BY device_id,fetched_at DESC;`
 	defer cancel()
 
 	err := db.withSerializedConnectionFor(ctx, WorkloadWebRead, func(jobCtx context.Context, conn *sql.DB) error {
-		rows, err := conn.QueryContext(jobCtx, query, minLat, maxLat, minLon, maxLon, time.Now().Unix()-int64((24*time.Hour)/time.Second))
+		// Viewports range from a street to the whole world. Cache the types,
+		// but let PostgreSQL plan for the current bounds and cutoff each time.
+		var args []any
+		if strings.EqualFold(dbType, "pgx") {
+			args = append(args, pgx.QueryExecModeCacheDescribe)
+		}
+		cutoff := time.Now().Add(-24 * time.Hour).Unix()
+		args = append(args, minLat, maxLat, minLon, maxLon, cutoff)
+		rows, err := conn.QueryContext(jobCtx, query, args...)
 		if err != nil {
 			return fmt.Errorf("query realtime: %w", err)
 		}
