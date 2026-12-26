@@ -184,22 +184,32 @@
         spanAbort = null;
       }
       lastSpan = '';
+      lastSparse = '';
+      sparseToken++;
     }
 
     var lastSparse = '';
+    var sparseToken = 0;
 
     function refreshSparse() {
       if (!tilesWanted()) return;
+      var st = typeof loadSpeedFilterState === 'function' ? loadSpeedFilterState() : {};
+      var spectra = st.spectrum !== false;
+      var live = !!window.safecastRealtimeEnabled && st.live !== false;
       var q = boundsQuery();
-      if (q === lastSparse) return;
-      lastSparse = q;
+      // The checkboxes are part of the key, so unticking one redraws in place.
+      var key = q + '|' + spectra + '|' + live;
+      if (key === lastSparse) return;
+      lastSparse = key;
+      var token = ++sparseToken;
       sparse.clearLayers();
-      if (typeof loadSpeedFilterState !== 'function' || loadSpeedFilterState().spectrum !== false) {
-        fetch('/api/markers/spectra?' + q).then(function (r) { return r.ok ? r.json() : []; }).then(drawSpectra).catch(function () {});
+      function load(url, draw) {
+        fetch(url).then(function (r) { return r.ok ? r.json() : []; }).then(function (rows) {
+          if (token === sparseToken) draw(rows);  // drop answers to an older view or filter
+        }).catch(function () {});
       }
-      if (window.safecastRealtimeEnabled) {
-        fetch('/tiles/live?' + q).then(function (r) { return r.ok ? r.json() : []; }).then(drawLive).catch(function () {});
-      }
+      if (spectra) load('/api/markers/spectra?' + q, drawSpectra);
+      if (live) load('/tiles/live?' + q, drawLive);
     }
 
     function drawSpectra(rows) {
