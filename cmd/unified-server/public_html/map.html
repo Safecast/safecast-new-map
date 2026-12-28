@@ -12,9 +12,6 @@
     
     <!-- MapLibre draws the street basemap so reference lines can sit above radiation. -->
     <link rel="stylesheet" href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css">
-    <!-- Leaflet MarkerCluster CSS -->
-    <link rel="stylesheet" href="https://unpkg.com/leaflet.markercluster@1.5.3/dist/MarkerCluster.css">
-    <link rel="stylesheet" href="https://unpkg.com/leaflet.markercluster@1.5.3/dist/MarkerCluster.Default.css">
 
 		<!-- favicon -->
 		<link rel="apple-touch-icon" sizes="180x180" href="/static/images/apple-touch-icon.png">
@@ -2767,14 +2764,6 @@ if (shouldShowHomeOverlay(trackPath || pathTrackIDs.length)) {
     <script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
     <script src="https://unpkg.com/@maplibre/maplibre-gl-leaflet@0.0.22/leaflet-maplibre-gl.js"></script>
     
-    <!-- Leaflet MarkerCluster plugin -->
-    <script src="https://unpkg.com/leaflet.markercluster@1.5.3/dist/leaflet.markercluster.js"></script>
-
-    <!-- Chart.js for spectrum visualization -->
-    <script src="https://cdn.jsdelivr.net/npm/chart.js@4"></script>
-    <script src="https://cdn.jsdelivr.net/npm/hammerjs@2.0.8"></script>
-    <script src="https://cdn.jsdelivr.net/npm/chartjs-plugin-zoom@2.0.1"></script>
-
     <!-- Slider -->
     <script src="/static/nouislider.min.js"></script>
     <script src="/static/wNumb.min.js"></script>
@@ -6469,7 +6458,6 @@ async function fetchLiveHistory(deviceID) {
 
 // Spectrum data caching and visualization
 const spectrumCache = new Map();
-let activeSpectrumCharts = new Map();
 
 async function fetchSpectrum(markerID) {
   if (!markerID) return null;
@@ -6485,127 +6473,6 @@ async function fetchSpectrum(markerID) {
   } catch (err) {
     console.error('Error fetching spectrum:', err);
     return null;
-  }
-}
-
-function renderSpectrumChart(markerID, spectrum) {
-  const canvasId = `spectrum-chart-${markerID}`;
-  const canvas = document.getElementById(canvasId);
-  if (!canvas) return;
-
-  // Destroy existing chart if it exists
-  if (activeSpectrumCharts.has(canvasId)) {
-    activeSpectrumCharts.get(canvasId).destroy();
-  }
-
-  const ctx = canvas.getContext('2d');
-
-  // Calculate energy values for each channel
-  const cal = spectrum.calibration || { a: 0, b: spectrum.energyMaxKeV / spectrum.channelCount, c: 0 };
-  const energies = spectrum.channels.map((_, i) => cal.a + cal.b * i + cal.c * i * i);
-
-  const colors = chartColors();
-
-  const chart = new Chart(ctx, {
-    type: 'line',
-    data: {
-      labels: energies,
-      datasets: [{
-        label: 'Counts',
-        data: spectrum.channels,
-        borderColor: '#FFD700',
-        backgroundColor: 'rgba(255, 215, 0, 0.1)',
-        borderWidth: 1,
-        pointRadius: 0,
-        tension: 0
-      }]
-    },
-    options: {
-      responsive: true,
-      maintainAspectRatio: false,
-      scales: {
-        x: {
-          type: 'linear',
-          title: {
-            display: true,
-            text: 'Energy (keV)',
-            color: colors.text
-          },
-          ticks: { color: colors.text },
-          grid: { color: colors.grid }
-        },
-        y: {
-          type: 'logarithmic',
-          title: {
-            display: true,
-            text: 'Counts',
-            color: colors.text
-          },
-          ticks: { color: colors.text },
-          grid: { color: colors.grid }
-        }
-      },
-      plugins: {
-        legend: {
-          display: false
-        },
-        tooltip: {
-          callbacks: {
-            title: function(context) {
-              return `Energy: ${context[0].label} keV`;
-            },
-            label: function(context) {
-              return `Counts: ${context.parsed.y}`;
-            }
-          }
-        },
-        zoom: {
-          pan: {
-            enabled: true,
-            mode: 'xy'
-          },
-          zoom: {
-            wheel: {
-              enabled: false
-            },
-            drag: {
-              enabled: true,
-              backgroundColor: 'rgba(255, 215, 0, 0.3)',
-              borderColor: '#FFD700',
-              borderWidth: 2
-            },
-            mode: 'xy',
-            onZoomComplete: function({chart}) {
-              chart.update('none');
-            }
-          },
-          limits: {
-            x: {min: 'original', max: 'original'},
-            y: {min: 'original', max: 'original'}
-          }
-        },
-        resetZoom: {
-          enabled: true
-        }
-      },
-      onClick: function(evt, activeEls, chart) {
-        if (evt.native.detail === 2) {
-          chart.resetZoom();
-        }
-      },
-      onHover: function(evt, activeEls, chart) {
-        evt.native.target.style.cursor = activeEls.length > 0 ? 'pointer' : 'crosshair';
-      }
-    }
-  });
-
-  activeSpectrumCharts.set(canvasId, chart);
-}
-
-async function loadAndRenderSpectrum(markerID) {
-  const spectrum = await fetchSpectrum(markerID);
-  if (spectrum) {
-    renderSpectrumChart(markerID, spectrum);
   }
 }
 

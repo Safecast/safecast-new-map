@@ -43,7 +43,6 @@ flowchart TB
     FetchSpec["fetch /api/spectrum/{markerID}\n→ JSON response"]
     CalConvert["Channel → Energy conversion\nenergy = a + b·ch + c·ch²\n(EnergyCalibration coefficients)"]
     Canvas["drawSpectrumChart()\nCanvas 2D rendering\n• X-axis: Energy (keV), 0–3000\n• Y-axis: Counts\n• Auto-scaled grid (niceTicks)\n• Interactive zoom regions"]
-    ChartJS["renderSpectrumChart()\nChart.js (log scale)\n• Drag-to-zoom + pan\n• Hover tooltips\n• Color: #FFD700"]
     Isotopes["identifyIsotopesInSpectrum()\n• Matches known isotope peaks (keV)\n• Dashed overlay lines on chart\n• Interactive hover list"]
     Export["Download button\nCSV / JSON / original format"]
   end
@@ -78,6 +77,5 @@ flowchart TB
   FetchSpec --> CalConvert
   CalConvert --> Canvas
   Canvas --> Isotopes
-  Canvas --> ChartJS
   GetSpec --> FetchSpec
   Download --> Export
