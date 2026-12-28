@@ -1253,18 +1253,10 @@ body, html {
           width: 90%;
           text-align: center;
           box-shadow: 0 10px 40px rgba(0, 0, 0, 0.4);
-          animation: homePopupFadeIn 0.4s ease-out;
         }
 
-        @keyframes homePopupFadeIn {
-          from {
-            opacity: 0;
-            transform: scale(0.9) translateY(20px);
-          }
-          to {
-            opacity: 1;
-            transform: scale(1) translateY(0);
-          }
+        .home-overlay[inert] :is(input, button, a) {
+          opacity: 0.6;
         }
 
         .home-popup-logo {
@@ -2138,7 +2130,7 @@ body, html {
     </div>
 
     <!-- Home/Welcome Overlay (hidden by default; JS shows it when appropriate) -->
-    <div id="homeOverlay" class="home-overlay hidden">
+    <div id="homeOverlay" class="home-overlay hidden" inert>
       <div class="home-popup">
         <img src="/static/images/safecast-heart-logo.png" alt="Safecast" class="home-popup-logo">
         <h1 class="home-popup-title">{{translate "title"}}</h1>
@@ -2174,6 +2166,45 @@ body, html {
         <a id="homeTourLink" class="home-skip-link home-tour-link" href="#">{{translate "home_how_to_read"}}</a>
       </div>
     </div>
+
+    <script>
+const trackPath = window.location.pathname.match(/^\/trackid\/([a-zA-Z0-9]+)/);
+const tracksPath = window.location.pathname.match(/^\/tracks\/(.+)/);
+const pathTrackIDs = tracksPath
+  ? decodeURIComponent(tracksPath[1]).split(',').map(id => id.trim()).filter(Boolean)
+  : [];
+const mapViewStorageKey = 'cim.map.view.v1';
+
+// Load previously saved coordinates/zoom/layer when available. Corrupted
+// payloads simply fall back to null so first-run users stay on defaults.
+function loadMapViewState() {
+  try {
+    const raw = localStorage.getItem(mapViewStorageKey);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (typeof parsed.lat !== 'number' || typeof parsed.lon !== 'number' || typeof parsed.zoom !== 'number') {
+      return null;
+    }
+    return parsed;
+  } catch (err) {
+    console.warn('load view failed', err);
+    return null;
+  }
+}
+
+function shouldShowHomeOverlay(trackView) {
+  if (trackView) return false;
+  const params = new URLSearchParams(window.location.search);
+  if (params.has('minLat') || params.has('place') || params.has('lat')) return false;
+  return !sessionStorage.getItem('homeOverlayDismissed') && !loadMapViewState();
+}
+
+{{if eq .MarkersJSON "[]"}}
+if (shouldShowHomeOverlay(trackPath || pathTrackIDs.length)) {
+  document.getElementById('homeOverlay').classList.remove('hidden');
+}
+{{end}}
+    </script>
 
     <!-- Container for geolocation button -->
     <div class="locate-btn-container leaflet-control">
@@ -3736,23 +3767,6 @@ function saveMapViewState() {
   }
 }
 
-// Load previously saved coordinates/zoom/layer when available. Corrupted
-// payloads simply fall back to null so first-run users stay on defaults.
-function loadMapViewState() {
-  try {
-    const raw = localStorage.getItem(mapViewStorageKey);
-    if (!raw) return null;
-    const parsed = JSON.parse(raw);
-    if (typeof parsed.lat !== 'number' || typeof parsed.lon !== 'number' || typeof parsed.zoom !== 'number') {
-      return null;
-    }
-    return parsed;
-  } catch (err) {
-    console.warn('load view failed', err);
-    return null;
-  }
-}
-
 // Remember where the user actually is so we can reframe the map once
 // radiation markers finish streaming in for the new viewport.
 function setStoredUserCenter(lat, lon) {
@@ -4146,7 +4160,6 @@ let shortLinkPendingUrl = '';
 let shortLinkFocusReady = (typeof document.hasFocus === 'function') ? document.hasFocus() : false;
 const shortLinkIdleDelayMs = 1200;
 const shortLinkFocusDelayMs = 900;
-const mapViewStorageKey = 'cim.map.view.v1';
 let storedUserCenter = null;
 let waitForDangerFit = false;
 
@@ -4618,9 +4631,8 @@ function attachControlTooltip(target, options) {
 document.addEventListener('DOMContentLoaded', function () {
 
   // Initialize trackID from path (single track)
-  var match = window.location.pathname.match(/^\/trackid\/([a-zA-Z0-9]+)/);
-  if (match) {
-    currentTrackID = match[1];
+  if (trackPath) {
+    currentTrackID = trackPath[1];
     isTrackView = true;
     sessionStorage.removeItem('dateRangeState'); // clear stale filter from previous session
 
@@ -4663,10 +4675,8 @@ document.addEventListener('DOMContentLoaded', function () {
   }
 
   // Initialize multiple tracks from path
-  var tracksMatch = window.location.pathname.match(/^\/tracks\/(.+)/);
-  if (tracksMatch) {
-    var trackIDsParam = decodeURIComponent(tracksMatch[1]);
-    currentTrackIDs = trackIDsParam.split(',').map(function(id) { return id.trim(); }).filter(function(id) { return id.length > 0; });
+  if (tracksPath) {
+    currentTrackIDs = pathTrackIDs;
     if (currentTrackIDs.length > 0) {
       isTrackView = true;
       sessionStorage.removeItem('dateRangeState'); // clear stale filter from previous session
@@ -5770,7 +5780,7 @@ function invalidateMarkerStyleCache() {
  */
 function updateMarkers(){
   // Don't load markers if home overlay is still showing (unless in track view)
-  if (!homeOverlayDismissed && !isTrackView && shouldShowHomeOverlay()) {
+  if (!homeOverlayDismissed && !isTrackView && shouldShowHomeOverlay(isTrackView)) {
     return;
   }
 
@@ -9520,26 +9530,6 @@ function centerMapToLocation() {
 // Tracks whether markers should be loaded (false until user selects location)
 var homeOverlayDismissed = false;
 
-function shouldShowHomeOverlay() {
-  // Don't show home overlay if:
-  // 1. We're in track view mode
-  // 2. URL has location parameters (user came with specific location)
-  // 3. User has previously dismissed the overlay this session
-  // 4. There's a saved map view state
-  
-  if (isTrackView) return false;
-  
-  const params = new URLSearchParams(window.location.search);
-  const hasLocationParams = params.has('minLat') || params.has('place') || params.has('lat');
-  if (hasLocationParams) return false;
-  
-  if (sessionStorage.getItem('homeOverlayDismissed')) return false;
-  
-  if (loadMapViewState()) return false;
-  
-  return true;
-}
-
 function dismissHomeOverlay() {
   const overlay = document.getElementById('homeOverlay');
   if (overlay) {
@@ -9563,8 +9553,8 @@ function initializeHomeOverlay() {
   
   if (!homeOverlay) return;
   
-  // Overlay starts hidden in HTML; only reveal when appropriate
-  if (!shouldShowHomeOverlay()) {
+  if (!shouldShowHomeOverlay(isTrackView)) {
+    homeOverlay.classList.add('hidden');
     homeOverlayDismissed = true;
     return;
   }
@@ -9635,6 +9625,7 @@ function initializeHomeOverlay() {
       homeSearchResults.classList.remove('active');
     }
   });
+  homeOverlay.removeAttribute('inert');
 }
 
 async function performHomeSearch(query, selectFirst = false) {
@@ -12453,7 +12444,7 @@ function selectHomeSearchResult(result, query) {
         var welcomeShowing = typeof homeOverlayDismissed !== 'undefined' &&
           !homeOverlayDismissed &&
           typeof shouldShowHomeOverlay === 'function' &&
-          shouldShowHomeOverlay();
+          shouldShowHomeOverlay(isTrackView);
         if (welcomeShowing) {
           localStorage.setItem(STORAGE_KEY, '1');
           return;
