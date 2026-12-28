@@ -103,8 +103,7 @@ func trackHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	if _, err := buf.WriteTo(w); err != nil {
+	if err := writeMapHTML(w, r, buf.Bytes()); err != nil {
 		if isClientDisconnect(err) {
 			log.Printf("client disconnected while writing response")
 		} else {
@@ -199,8 +198,7 @@ func tracksHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	if _, err := buf.WriteTo(w); err != nil {
+	if err := writeMapHTML(w, r, buf.Bytes()); err != nil {
 		if isClientDisconnect(err) {
 			log.Printf("client disconnected while writing response")
 		} else {
