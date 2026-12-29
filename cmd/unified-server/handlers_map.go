@@ -97,6 +97,7 @@ func mapHandler(w http.ResponseWriter, r *http.Request) {
 
 	// Готовим шаблон
 	tmpl := template.Must(template.New("map.html").Funcs(template.FuncMap{
+		"mapVendorCSS": mapVendorCSS,
 		"translate": func(key string) string {
 			if val, ok := translations[lang][key]; ok {
 				return val
