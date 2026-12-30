@@ -3660,7 +3660,8 @@ function shouldDisplayBySpeed(speed, airborne) {
 
 
 // Compute marker fill opacity based on speed
-// Speed ranges: Walking <1.94 m/s (7 km/h), Car 1.94-55.56 m/s (7-200 km/h), Plane ≥55.56 m/s (200 km/h)
+// Speed ranges: walking <1.94 m/s (7 km/h), car from there up. Plane comes from height above ground
+// (markers.airborne); without it, speed ≥55.56 m/s (200 km/h).
 // PERFORMANCE OPTIMIZATION: Using full opacity (1.0) for all markers
 // to eliminate transparency blending overhead during zoom/pan operations.
 // Transparency blending is one of the most expensive rendering operations.
