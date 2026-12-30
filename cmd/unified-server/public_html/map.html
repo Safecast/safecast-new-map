@@ -5432,7 +5432,15 @@ function createDateRangeSlider(){
     }
     const metaHtmlBlock = metaBits.length ? `<div class="live-popup-meta">${metaBits.join('')}</div>` : '';
 
-    const statusHtml = (typeof currentColoring !== 'undefined' && currentColoring === 'chicha')
+    const baggageHtml = marker.baggageScan
+      ? `<div style="margin:8px 0;padding:8px;max-width:260px;border-left:4px solid ${BAGGAGE_GREY};background:rgba(128,128,128,0.15);white-space:normal;">
+           <div><strong>🧳 ${escapeHtml(translate('baggage_scan_title'))}</strong></div>
+           <div style="margin-top:4px;">${escapeHtml(translate('baggage_scan_text'))}</div>
+         </div>`
+      : '';
+
+    // A scanner pulse is not a dose at this place, so no risk category for it.
+    const statusHtml = (!marker.baggageScan && typeof currentColoring !== 'undefined' && currentColoring === 'chicha')
       ? `<div class="live-popup-dose-status" style="background:${doseColor};color:${statusTextColor};">
            <a href="#" class="risk-link" style="color:${statusTextColor};">${escapeHtml(statusLabel)}</a>
          </div>`
@@ -5510,9 +5518,17 @@ function createDateRangeSlider(){
     const primaryUnit = getPrimaryUnitLabel();
     const secondaryUnit = getSecondaryUnitLabel();
 
-    const doseColor = getGradientColor(marker.doseRate);
+    const doseColor = marker.baggageScan ? BAGGAGE_GREY : getGradientColor(marker.doseRate);
     const statusTextColor = isDarkColor(doseColor) ? '#ffffff' : '#000000';
-    const statusHtml = (typeof currentColoring !== 'undefined' && currentColoring === 'chicha')
+    const baggageHtml = marker.baggageScan
+      ? `<div style="margin:8px 0;padding:8px;max-width:260px;border-left:4px solid ${BAGGAGE_GREY};background:rgba(128,128,128,0.15);white-space:normal;">
+           <div><strong>🧳 ${escapeHtml(translate('baggage_scan_title'))}</strong></div>
+           <div style="margin-top:4px;">${escapeHtml(translate('baggage_scan_text'))}</div>
+         </div>`
+      : '';
+
+    // A scanner pulse is not a dose at this place, so no risk category for it.
+    const statusHtml = (!marker.baggageScan && typeof currentColoring !== 'undefined' && currentColoring === 'chicha')
       ? `<div class="live-popup-dose-status" style="background:${doseColor};color:${statusTextColor};">
            <a href="#" class="risk-link" style="color:${statusTextColor};">${escapeHtml(translate(doseCategory(marker.doseRate)))}</a>
          </div>`
@@ -5546,6 +5562,7 @@ function createDateRangeSlider(){
           </div>
           ${statusHtml}
         </div>
+        ${baggageHtml}
         <div class="live-popup-meta">${metaBits.join('')}</div>
         <a href="#" class="track-link savedtrack-btn" data-track="${marker.trackID}">
           ${translate('track_id')}: ${marker.trackID} \u2192
@@ -5690,6 +5707,9 @@ function queueMarkerForBatch(marker, id) {
   }
 }
 /* ===== END BATCHING ===== */
+
+// Colour of readings flagged as an airport baggage scanner (see pkg/baggage).
+const BAGGAGE_GREY = '#757575';
 
 // ===== MARKER STYLE CACHE =====
 // Reduces recalculation of styles for markers with similar properties
@@ -6188,6 +6208,34 @@ function createMarkerFromData(m, zoom) {
         return;
       }
       openSpectrumModal(m.id, m);
+    });
+  } else if (m.baggageScan) {
+    // Grey suitcase instead of a dose colour: the value is a scanner pulse.
+    const size = Math.max(getRadius(0.1, zoom) * 4, 18);
+    const html = `<div style="width:${size}px;height:${size}px;border-radius:50%;background:${BAGGAGE_GREY};border:2px solid #fff;box-sizing:border-box;display:flex;align-items:center;justify-content:center;font-size:${Math.round(size * 0.55)}px;">🧳</div>`;
+    const leafletIcon = L.divIcon({className:'', html: html, iconSize:[size, size], iconAnchor:[size/2, size/2]});
+    marker = markerPool.getDivMarker(m.lat, m.lon, leafletIcon);
+    marker.on('mouseover', function() {
+      const self = this;
+      prefetchTrackInfo(m.trackID, function() {
+        if (self._tooltip) self.setTooltipContent(getTooltipContent(m));
+      });
+      if (!this._tooltip) {
+        this.bindTooltip(getTooltipContent(m), {
+          direction:'top',
+          className:'custom-tooltip',
+          offset:[0,-8],
+          interactive:true
+        });
+        this.openTooltip();
+      }
+    });
+    marker.on('click', function() {
+      if (isPickingLocation && pickLocationHandler) {
+        map.fire('click', { latlng: L.latLng(m.lat, m.lon) });
+        return;
+      }
+      if (m.trackID) viewTrack(m.trackID);
     });
   } else {
     // Regular circle marker - use pool for better performance

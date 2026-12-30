@@ -1789,7 +1789,8 @@ CREATE INDEX IF NOT EXISTS idx_ai_hints_history_changed_at ON ai_hints_history(c
   tube        String,
   country     String,
   has_spectrum UInt8 DEFAULT 0,
-  airborne    Nullable(Bool)
+  airborne    Nullable(Bool),
+  xray        Nullable(Bool)
 ) ENGINE = MergeTree()
 ORDER BY (trackID, date, id);`,
 			`CREATE TABLE IF NOT EXISTS tracks (
@@ -1933,6 +1934,8 @@ func (db *Database) ensureMarkerMetadataColumns(dbType string) error {
 		{name: "has_spectrum", def: "has_spectrum INTEGER DEFAULT 0"},
 		// Height-rule override of the speed filter; see pkg/airborne.
 		{name: "airborne", def: "airborne BOOLEAN"},
+		// Airport baggage scanner reading; see pkg/baggage.
+		{name: "xray", def: "xray BOOLEAN"},
 	}
 
 	switch strings.ToLower(dbType) {
@@ -3896,7 +3899,7 @@ func (db *Database) queryMarkers(ctx context.Context, where string, args []inter
                          COALESCE(radiation, '') AS radiation,
                          COALESCE(temperature, 0) AS temperature,
                          COALESCE(humidity, 0) AS humidity,
-                         airborne`
+                         airborne, COALESCE(xray, FALSE) AS xray`
 	} else if strings.ToLower(dbType) == "duckdb" {
 		hasSpectrumExpr = "COALESCE(has_spectrum, FALSE) AS has_spectrum"
 		selectColumns = `id,doseRate,date,lon,lat,countRate,zoom,COALESCE(speed, 0) AS speed,trackID,
@@ -3905,7 +3908,7 @@ func (db *Database) queryMarkers(ctx context.Context, where string, args []inter
                          COALESCE(radiation, '') AS radiation,
                          COALESCE(temperature, 0) AS temperature,
                          COALESCE(humidity, 0) AS humidity,
-                         airborne`
+                         airborne, COALESCE(xray, FALSE) AS xray`
 	} else {
 		hasSpectrumExpr = "COALESCE(has_spectrum, 0) AS has_spectrum"
 		selectColumns = `id,doseRate,date,lon,lat,countRate,zoom,COALESCE(speed, 0) AS speed,trackID,
@@ -3914,7 +3917,7 @@ func (db *Database) queryMarkers(ctx context.Context, where string, args []inter
                          COALESCE(radiation, '') AS radiation,
                          COALESCE(temperature, 0) AS temperature,
                          COALESCE(humidity, 0) AS humidity,
-                         airborne`
+                         airborne, COALESCE(xray, FALSE) AS xray`
 	}
 
 	query := fmt.Sprintf(`SELECT %s,
@@ -3944,7 +3947,7 @@ func (db *Database) queryMarkers(ctx context.Context, where string, args []inter
 			var hasSpectrum interface{}
 			if err := rows.Scan(&m.ID, &m.DoseRate, &m.Date, &m.Lon, &m.Lat,
 				&m.CountRate, &m.Zoom, &m.Speed, &m.TrackID,
-				&m.Altitude, &m.Detector, &m.Radiation, &m.Temperature, &m.Humidity, &m.Airborne, &hasSpectrum); err != nil {
+				&m.Altitude, &m.Detector, &m.Radiation, &m.Temperature, &m.Humidity, &m.Airborne, &m.BaggageScan, &hasSpectrum); err != nil {
 				return fmt.Errorf("scan markers: %w", err)
 			}
 			// Convert has_spectrum to boolean

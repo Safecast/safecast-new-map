@@ -29,7 +29,7 @@ func (db *Database) StreamMarkersByZoomAndBounds(ctx context.Context, zoom int, 
                        COALESCE(temperature, 0) as temperature,
                        COALESCE(humidity, 0) as humidity,
                        COALESCE(has_spectrum, FALSE) as has_spectrum,
-                       airborne
+                       airborne, COALESCE(xray, FALSE) AS xray
                 FROM markers
                 WHERE zoom = $1
                   AND geom && ST_MakeEnvelope($4, $2, $5, $3, 4326)
@@ -44,7 +44,7 @@ func (db *Database) StreamMarkersByZoomAndBounds(ctx context.Context, zoom int, 
                        COALESCE(temperature, 0) as temperature,
                        COALESCE(humidity, 0) as humidity,
                        COALESCE(has_spectrum, 0) as has_spectrum,
-                       airborne
+                       airborne, COALESCE(xray, FALSE) AS xray
                 FROM markers
                 WHERE zoom = ? AND lat BETWEEN ? AND ? AND lon BETWEEN ? AND ?;
             `
@@ -60,7 +60,7 @@ func (db *Database) StreamMarkersByZoomAndBounds(ctx context.Context, zoom int, 
 		for rows.Next() {
 			var m Marker
 			if err := rows.Scan(&m.ID, &m.DoseRate, &m.Date, &m.Lon, &m.Lat, &m.CountRate, &m.Zoom, &m.Speed, &m.TrackID,
-				&m.Altitude, &m.Detector, &m.Radiation, &m.Temperature, &m.Humidity, &m.HasSpectrum, &m.Airborne); err != nil {
+				&m.Altitude, &m.Detector, &m.Radiation, &m.Temperature, &m.Humidity, &m.HasSpectrum, &m.Airborne, &m.BaggageScan); err != nil {
 				errCh <- fmt.Errorf("scan marker: %w", err)
 				return
 			}
@@ -104,7 +104,7 @@ func (db *Database) StreamMarkersByTrackIDZoomAndBounds(ctx context.Context, tra
                        COALESCE(temperature, 0) as temperature,
                        COALESCE(humidity, 0) as humidity,
                        COALESCE(has_spectrum, FALSE) as has_spectrum,
-                       airborne
+                       airborne, COALESCE(xray, FALSE) AS xray
                 FROM markers
                 WHERE trackid = $1
                   AND zoom = $2
@@ -120,7 +120,7 @@ func (db *Database) StreamMarkersByTrackIDZoomAndBounds(ctx context.Context, tra
                        COALESCE(temperature, 0) as temperature,
                        COALESCE(humidity, 0) as humidity,
                        COALESCE(has_spectrum, 0) as has_spectrum,
-                       airborne
+                       airborne, COALESCE(xray, FALSE) AS xray
                 FROM markers
                 WHERE trackID = ? AND zoom = ? AND lat BETWEEN ? AND ? AND lon BETWEEN ? AND ?;
             `
@@ -136,7 +136,7 @@ func (db *Database) StreamMarkersByTrackIDZoomAndBounds(ctx context.Context, tra
 		for rows.Next() {
 			var m Marker
 			if err := rows.Scan(&m.ID, &m.DoseRate, &m.Date, &m.Lon, &m.Lat, &m.CountRate, &m.Zoom, &m.Speed, &m.TrackID,
-				&m.Altitude, &m.Detector, &m.Radiation, &m.Temperature, &m.Humidity, &m.HasSpectrum, &m.Airborne); err != nil {
+				&m.Altitude, &m.Detector, &m.Radiation, &m.Temperature, &m.Humidity, &m.HasSpectrum, &m.Airborne, &m.BaggageScan); err != nil {
 				errCh <- fmt.Errorf("scan marker: %w", err)
 				return
 			}
@@ -181,7 +181,7 @@ query = `
                        COALESCE(temperature, 0) as temperature,
                        COALESCE(humidity, 0) as humidity,
                        COALESCE(has_spectrum, FALSE) as has_spectrum,
-                       airborne
+                       airborne, COALESCE(xray, FALSE) AS xray
                 FROM markers
                 WHERE ST_DWithin(
                     geom::geography,
@@ -205,7 +205,7 @@ defer rows.Close()
 for rows.Next() {
 var m Marker
 if err := rows.Scan(&m.ID, &m.DoseRate, &m.Date, &m.Lon, &m.Lat, &m.CountRate, &m.Zoom, &m.Speed, &m.TrackID,
-&m.Altitude, &m.Detector, &m.Radiation, &m.Temperature, &m.Humidity, &m.HasSpectrum, &m.Airborne); err != nil {
+&m.Altitude, &m.Detector, &m.Radiation, &m.Temperature, &m.Humidity, &m.HasSpectrum, &m.Airborne, &m.BaggageScan); err != nil {
 errCh <- fmt.Errorf("scan marker: %w", err)
 return
 }
