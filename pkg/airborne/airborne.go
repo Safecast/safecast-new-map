@@ -29,6 +29,13 @@ const (
 	tileURL    = "https://s3.amazonaws.com/elevation-tiles-prod/terrarium/%d/%d/%d.png"
 	maxTiles   = 1024 // 128 MiB of cached terrain
 	batchIDs   = 100000
+	downloads  = 16 // tiles fetched at once
+
+	// Above noTerrain a reading is in the air wherever it was taken, so no tile
+	// is needed: highGround is taken as the ground there. This spares the
+	// thousands of tiles under a long flight's cruise.
+	noTerrain  = 7000.0
+	highGround = 5500.0
 
 	// GPS altitude can stay wrong from one loss of signal to the next; see distrust.
 	shortGap   = 10     // seconds without a reading that count as lost signal
@@ -49,7 +56,9 @@ type Terrain struct {
 }
 
 func NewTerrain() *Terrain {
-	return &Terrain{tiles: map[key][]int16{}, client: http.Client{Timeout: 30 * time.Second}}
+	tr := http.DefaultTransport.(*http.Transport).Clone()
+	tr.MaxIdleConnsPerHost = downloads
+	return &Terrain{tiles: map[key][]int16{}, client: http.Client{Timeout: 30 * time.Second, Transport: tr}}
 }
 
 func locate(lat, lon float64) (key, int) {
@@ -71,25 +80,62 @@ func (t *Terrain) Ground(ctx context.Context, lat, lon float64) (float64, error)
 	tile, ok := t.tiles[k]
 	if !ok {
 		var err error
-		// One slow download must not abort a run that takes hours.
-		for attempt := 1; ; attempt++ {
-			if tile, err = t.fetch(ctx, k); err == nil || attempt == 4 || ctx.Err() != nil {
-				break
-			}
-			time.Sleep(time.Duration(attempt) * 2 * time.Second)
-		}
-		if err != nil {
+		if tile, err = t.fetchRetry(ctx, k); err != nil {
 			return 0, err
 		}
-		if len(t.tiles) >= maxTiles {
-			for old := range t.tiles {
-				delete(t.tiles, old)
-				break
-			}
-		}
-		t.tiles[k] = tile
+		t.store(k, tile)
 	}
 	return math.Max(0, float64(tile[i])), nil
+}
+
+// Load downloads, several at once, the tiles the given places still need. It
+// only warms the cache: a tile that fails here is tried again by Ground.
+func (t *Terrain) Load(ctx context.Context, places [][2]float64) {
+	t.mu.Lock()
+	want := map[key]bool{}
+	for _, p := range places {
+		if k, _ := locate(p[0], p[1]); t.tiles[k] == nil && len(want) < maxTiles {
+			want[k] = true
+		}
+	}
+	t.mu.Unlock()
+
+	var wg sync.WaitGroup
+	slots := make(chan struct{}, downloads)
+	for k := range want {
+		wg.Add(1)
+		slots <- struct{}{}
+		go func() {
+			defer func() { <-slots; wg.Done() }()
+			if tile, err := t.fetchRetry(ctx, k); err == nil {
+				t.mu.Lock()
+				t.store(k, tile)
+				t.mu.Unlock()
+			}
+		}()
+	}
+	wg.Wait()
+}
+
+// store caches a tile; the caller holds t.mu.
+func (t *Terrain) store(k key, tile []int16) {
+	if len(t.tiles) >= maxTiles {
+		for old := range t.tiles {
+			delete(t.tiles, old)
+			break
+		}
+	}
+	t.tiles[k] = tile
+}
+
+// fetchRetry keeps one slow download from aborting a run that takes hours.
+func (t *Terrain) fetchRetry(ctx context.Context, k key) (tile []int16, err error) {
+	for attempt := 1; ; attempt++ {
+		if tile, err = t.fetch(ctx, k); err == nil || attempt == 4 || ctx.Err() != nil {
+			return tile, err
+		}
+		time.Sleep(time.Duration(attempt) * 2 * time.Second)
+	}
 }
 
 func (t *Terrain) fetch(ctx context.Context, k key) ([]int16, error) {
@@ -380,14 +426,25 @@ ORDER BY date, id`, track)
 	if err := rows.Err(); err != nil {
 		return 0, err
 	}
+	var places [][2]float64
+	for i := range ids {
+		if alts[i].Valid && alts[i].Float64 <= noTerrain {
+			places = append(places, [2]float64{lats[i], lons[i]})
+		}
+	}
+	t.Load(ctx, places)
+
 	var readings []float64
 	for i := range ids {
 		h, reading := math.NaN(), math.NaN()
 		if alts[i].Valid {
 			reading = alts[i].Float64
-			ground, err := t.Ground(ctx, lats[i], lons[i])
-			if err != nil {
-				return 0, err
+			ground := highGround
+			if reading <= noTerrain {
+				var err error
+				if ground, err = t.Ground(ctx, lats[i], lons[i]); err != nil {
+					return 0, err
+				}
 			}
 			h = alts[i].Float64 - ground
 		}
