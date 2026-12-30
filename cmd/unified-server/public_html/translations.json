@@ -1482,6 +1482,7 @@
   "en": {
     "baggage_scan_title": "Likely airport baggage scanner",
     "baggage_scan_text": "The detector appears to have passed through an X-ray luggage scanner. It counted the scanner's brief pulse and held it for about a minute. The number shown is not the radiation level at this place, or a dose anyone received here.",
+    "baggage_scan_note": "Note that the device's measuring algorithm is not accurate for X-rays, and no living creatures are supposed to pass through these machines anyway.",
     "tour_help_tooltip": "Take a guided tour of the map and its features",
     "track_insights_tooltip": "Ask the AI to analyse this track — route, radiation levels, and patterns",
     "api_example_archive_desc": "Downloads a tgz bundle with every published .json file when the server enables the JSON archive.",
