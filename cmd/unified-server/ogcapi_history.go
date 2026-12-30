@@ -217,7 +217,7 @@ func ogcMeasurementFeatures(ctx context.Context, f ogcHistoryFilter, after int64
 		where = append(where, "m.doserate <= "+a.add(*f.maxValue))
 	}
 	if f.maxSpeed != nil {
-		where = append(where, "(m.speed IS NULL OR m.speed < "+a.add(*f.maxSpeed)+")")
+		where = append(where, "(m.airborne = FALSE OR (m.airborne IS NULL AND (m.speed IS NULL OR m.speed < "+a.add(*f.maxSpeed)+")))")
 	}
 
 	// The page is materialized before the uploader lookup: with a per-row
@@ -326,7 +326,7 @@ func ogcTrackFeatures(ctx context.Context, f ogcHistoryFilter, lineGeom bool, li
 			ms := a.add(*f.maxSpeed)
 			brk += ` OR ST_DistanceSphere(mk.geom, LAG(mk.geom) OVER w)
 									/ GREATEST(mk.date - LAG(mk.date) OVER w, 1) >= ` + ms
-			speedFilter = " AND (mk.speed IS NULL OR mk.speed < " + ms + ")"
+			speedFilter = " AND (mk.airborne = FALSE OR (mk.airborne IS NULL AND (mk.speed IS NULL OR mk.speed < " + ms + ")))"
 		}
 		geomSQL = `(SELECT ST_AsGeoJSON(ST_Multi(ST_Simplify(ST_Collect(part), 0.0002)), 6)
 			FROM (

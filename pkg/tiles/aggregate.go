@@ -787,32 +787,40 @@ func appendSpeed(q, token string, pgx bool, ph func() string, args *[]any) strin
 		return q + " AND 0 = 1"
 	case "acw":
 		return q + " AND (speed >= 0 OR speed IS NULL)"
+	}
+
+	// markers.airborne overrides the speed rule where set (see pkg/airborne).
+	const ground = "(airborne IS NULL OR airborne = FALSE)"
+	bind := func(v float64) string {
+		p := ph()
+		(*args)[len(*args)-1] = v
+		return p
+	}
+	plane := func() string {
+		return fmt.Sprintf("(airborne = TRUE OR (airborne IS NULL AND speed >= %s))", bind(speedPlaneMin))
+	}
+	slow := func() string {
+		return fmt.Sprintf("(airborne = FALSE OR (airborne IS NULL AND (speed < %s OR speed IS NULL)))", bind(speedPlaneMin))
+	}
+	walk := func() string {
+		return fmt.Sprintf("((speed >= 0 AND speed < %s) OR speed IS NULL) AND %s", bind(speedWalkMax), ground)
+	}
+
+	switch token {
 	case "cw":
-		hi := ph()
-		(*args)[len(*args)-1] = speedPlaneMin
-		return q + fmt.Sprintf(" AND ((speed >= 0 AND speed < %s) OR speed IS NULL)", hi)
+		return q + " AND (speed >= 0 OR speed IS NULL) AND " + slow()
 	case "ac":
-		lo := ph()
-		(*args)[len(*args)-1] = speedWalkMax
-		return q + fmt.Sprintf(" AND %s >= %s", speedCol, lo)
+		return q + fmt.Sprintf(" AND (%s >= %s OR airborne = TRUE)", speedCol, bind(speedWalkMax))
 	case "w":
-		hi := ph()
-		(*args)[len(*args)-1] = speedWalkMax
-		return q + fmt.Sprintf(" AND ((speed >= 0 AND speed < %s) OR speed IS NULL)", hi)
+		return q + " AND " + walk()
 	case "c":
-		lo, hi := ph(), ph()
-		(*args)[len(*args)-2] = speedWalkMax
-		(*args)[len(*args)-1] = speedPlaneMin
-		return q + fmt.Sprintf(" AND (%s >= %s AND %s < %s)", speedCol, lo, speedCol, hi)
+		lo := bind(speedWalkMax)
+		return q + fmt.Sprintf(" AND %s >= %s AND %s", speedCol, lo, slow())
 	case "a":
-		lo := ph()
-		(*args)[len(*args)-1] = speedPlaneMin
-		return q + fmt.Sprintf(" AND speed >= %s", lo)
+		return q + " AND " + plane()
 	case "aw":
-		wMax, pMin := ph(), ph()
-		(*args)[len(*args)-2] = speedWalkMax
-		(*args)[len(*args)-1] = speedPlaneMin
-		return q + fmt.Sprintf(" AND ((speed >= 0 AND speed < %s) OR speed IS NULL OR speed >= %s)", wMax, pMin)
+		w := walk()
+		return q + " AND ((" + w + ") OR " + plane() + ")"
 	default:
 		return q + " AND 0 = 1"
 	}

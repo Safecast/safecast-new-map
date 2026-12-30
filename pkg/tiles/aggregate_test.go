@@ -329,7 +329,7 @@ func TestGridQueryPGXUsesGISTAndMergedSpeed(t *testing.T) {
 		"GROUP BY 1, 2",
 		"(date + 0) >= $10",
 		"(date + 0) <= $11",
-		"((speed >= 0 AND speed < $12) OR speed IS NULL)",
+		"(airborne = FALSE OR (airborne IS NULL AND (speed < $12 OR speed IS NULL)))",
 	} {
 		if !bytes.Contains([]byte(q), []byte(want)) {
 			t.Fatalf("pgx grid query missing %q:\n%s", want, q)

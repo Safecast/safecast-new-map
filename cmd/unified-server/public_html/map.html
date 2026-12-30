@@ -3636,7 +3636,7 @@ function buildRealtimeIcon(marker, zoomLevel, nowSec) {
  * should be displayed according to current speed-filter state.
  * In single-track view there is no filtering — show everything.
  */
-function shouldDisplayBySpeed(speed) {
+function shouldDisplayBySpeed(speed, airborne) {
   /* Key line */
   if (isTrackView) {
     console.log('Track view - showing marker with speed:', speed);
@@ -3651,15 +3651,17 @@ function shouldDisplayBySpeed(speed) {
     }
     return st.live;
   }
-  if (speed >= 55.56)                  return st.plane;  // ✈️  ≥200 km/h
-  if (speed >= 1.94  && speed < 55.56) return st.car;    // 🚗  7–200 km/h
+  // airborne is set only where height above ground disagrees with speed.
+  if (airborne ?? speed >= 55.56)      return st.plane;  // ✈️  >100 m up, else ≥200 km/h
+  if (speed >= 1.94)                   return st.car;    // 🚗  from 7 km/h
   /* speed < 1.94 m/s (7 km/h) → pedestrian */
   return st.ped;                                          // 🚶
 }
 
 
 // Compute marker fill opacity based on speed
-// Speed ranges: Walking <1.94 m/s (7 km/h), Car 1.94-55.56 m/s (7-200 km/h), Plane ≥55.56 m/s (200 km/h)
+// Speed ranges: walking <1.94 m/s (7 km/h), car from there up. Plane comes from height above ground
+// (markers.airborne); without it, speed ≥55.56 m/s (200 km/h).
 // PERFORMANCE OPTIMIZATION: Using full opacity (1.0) for all markers
 // to eliminate transparency blending overhead during zoom/pan operations.
 // Transparency blending is one of the most expensive rendering operations.
@@ -6365,7 +6367,7 @@ function setupMarkerStream(es, tracks, markerDateRange, savedRange, loadToken, o
       // Skip speed filter for spectrum markers when spectrum toggle is on
     } else {
       // Apply speed filter for non-spectrum markers
-      if (!shouldDisplayBySpeed(m.speed)) return;
+      if (!shouldDisplayBySpeed(m.speed, m.airborne)) return;
     }
 
     const key = m.id || m.trackID;
