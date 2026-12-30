@@ -22,10 +22,13 @@ const (
 	minSpan   = 40   // the longest level stretch lasts about the 60 s window
 	maxSpan   = 75
 	minPoints = 4
-	maxHigh   = 140 // seconds; two bags in a row stack into two levels
-	stepTime  = 25  // seconds from background to the level stretch and back
-	window    = 600 // seconds either side used for background
-	minDose   = 0.5 // µSv/h; tracks without such a reading are not examined
+	maxHigh   = 140  // seconds; two bags in a row stack into two levels
+	stepTime  = 25   // seconds from the level stretch to background
+	stepDown  = 0.25 // share of the rise above background still left there
+	jump      = 0.45 // share of the rise that one sample of the step covers
+	sample    = 10   // seconds; the longest interval that counts as one sample
+	window    = 600  // seconds either side used for background
+	minDose   = 0.5  // µSv/h; tracks without such a reading are not examined
 	batchIDs  = 100000
 )
 
@@ -48,7 +51,7 @@ func Detect(dates []int64, doses []float64) []bool {
 		for j+1 < len(dates) && doses[j+1] >= limit && dates[j+1]-dates[j] <= stepTime {
 			j++
 		}
-		if isBlock(dates, doses, i, j, limit) {
+		if isBlock(dates, doses, i, j, base) {
 			for k := i; k <= j; k++ {
 				out[k] = true
 			}
@@ -59,7 +62,7 @@ func Detect(dates []int64, doses []float64) []bool {
 }
 
 // isBlock tests the high episode i..j.
-func isBlock(dates []int64, doses []float64, i, j int, limit float64) bool {
+func isBlock(dates []int64, doses []float64, i, j int, base float64) bool {
 	if dates[j]-dates[i] > maxHigh {
 		return false
 	}
@@ -88,15 +91,30 @@ func isBlock(dates []int64, doses []float64, i, j int, limit float64) bool {
 	if first < 0 || longest < minSpan || longest > maxSpan {
 		return false
 	}
-	// Background must be right next to the level stretches. Where the log
-	// starts, ends or pauses there is nothing to see, which proves nothing
-	// either way, but one side has to show the step.
-	before := i > 0 && dates[i]-dates[i-1] <= stepTime
-	after := j+1 < len(dates) && dates[j+1]-dates[j] <= stepTime
-	if before && (doses[i-1] >= limit || dates[first]-dates[i-1] > stepTime) {
-		return false
+	// Right beside the level stretches the reading must be back near
+	// background, and get there in a jump. This is what rules out a real source:
+	// the 60 s window lets its value change only gradually. Where the log starts,
+	// ends or pauses there is nothing to see, which proves nothing either way,
+	// but one side has to show the step.
+	stepped := func(edge, dir int) (present, down bool) {
+		rise, jumped := doses[edge]-base, false
+		for k := edge + dir; k >= 0 && k < len(dates); k += dir {
+			if d := dates[k] - dates[edge]; d > stepTime || d < -stepTime {
+				break
+			}
+			present = true
+			if near := k - dir; math.Abs(float64(dates[near]-dates[k])) <= sample && doses[near]-doses[k] >= jump*rise {
+				jumped = true
+			}
+			if jumped && doses[k]-base <= stepDown*rise {
+				return true, true
+			}
+		}
+		return present, false
 	}
-	if after && (doses[j+1] >= limit || dates[j+1]-dates[last] > stepTime) {
+	before, sharpBefore := stepped(first, -1)
+	after, sharpAfter := stepped(last, 1)
+	if (before && !sharpBefore) || (after && !sharpAfter) {
 		return false
 	}
 	return before || after
