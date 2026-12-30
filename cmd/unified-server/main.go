@@ -38,6 +38,7 @@ import (
 
 	_ "safecast-new-map/cmd/unified-server/docs/api"
 	"safecast-new-map/pkg/airborne"
+	"safecast-new-map/pkg/baggage"
 	"safecast-new-map/pkg/auth"
 	"safecast-new-map/pkg/database"
 	"safecast-new-map/pkg/database/drivers"
@@ -83,6 +84,7 @@ var adminPassword = flag.String("admin-password", "", "Password for admin endpoi
 var safecastFetcherEnabled = flag.Bool("safecast-fetcher", false, "Enable automatic fetching of approved bGeigie imports from api.safecast.org")
 var safecastFetcherInterval = flag.Duration("safecast-fetcher-interval", 5*time.Minute, "How often to poll api.safecast.org for new approved imports")
 var safecastFetcherBatchSize = flag.Int("safecast-fetcher-batch-size", 10, "Maximum number of files to import per polling cycle (0 = unlimited)")
+var detectBaggageXray = flag.Bool("detect-baggage-xray", false, "Flag new measurements that are likely from an airport baggage scanner (PostgreSQL only)")
 var classifyAirborne = flag.Bool("classify-airborne", false, "Flag new measurements by height above ground for the airplane filter (PostgreSQL only)")
 var safecastFetcherStartDate = flag.String("safecast-fetcher-start-date", "", "Only import files uploaded after this date (YYYY-MM-DD format, empty = no filter)")
 var safecastFetcherBackfill = flag.Bool("safecast-fetcher-backfill", false, "Backfill mode: import all matching records from start-date, ignoring what's already in database")
@@ -650,6 +652,17 @@ func main() {
 			for {
 				if _, err := airborne.Run(context.Background(), db.DB, terrain, airborne.Options{Logf: log.Printf}); err != nil {
 					log.Printf("airborne: %v", err)
+				}
+				time.Sleep(5 * time.Minute)
+			}
+		}()
+	}
+
+	if *detectBaggageXray && *dbType == "pgx" {
+		go func() {
+			for {
+				if _, err := baggage.Run(context.Background(), db.DB, log.Printf); err != nil {
+					log.Printf("baggage: %v", err)
 				}
 				time.Sleep(5 * time.Minute)
 			}

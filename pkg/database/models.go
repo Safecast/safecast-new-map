@@ -13,6 +13,7 @@ type Marker struct {
 	TrackID     string  `json:"trackID"`               // Identifier of the track
 	Altitude    float64 `json:"altitude,omitempty"`    // Elevation in metres above sea level when provided
 	Airborne    *bool   `json:"airborne,omitempty"`    // Height-rule override; nil means the speed filter decides
+	BaggageScan bool    `json:"baggageScan,omitempty"` // Likely an airport X-ray scanner; see pkg/baggage
 	Detector    string  `json:"detector,omitempty"`    // Detector model or type recorded for the point
 	Radiation   string  `json:"radiation,omitempty"`   // Radiation channels captured (alpha, beta, gamma)
 	Temperature float64 `json:"temperature,omitempty"` // Ambient temperature in Celsius when present
