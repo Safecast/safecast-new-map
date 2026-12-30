@@ -37,6 +37,7 @@ import (
 	"golang.org/x/crypto/acme/autocert"
 
 	_ "safecast-new-map/cmd/unified-server/docs/api"
+	"safecast-new-map/pkg/airborne"
 	"safecast-new-map/pkg/auth"
 	"safecast-new-map/pkg/database"
 	"safecast-new-map/pkg/database/drivers"
@@ -82,6 +83,7 @@ var adminPassword = flag.String("admin-password", "", "Password for admin endpoi
 var safecastFetcherEnabled = flag.Bool("safecast-fetcher", false, "Enable automatic fetching of approved bGeigie imports from api.safecast.org")
 var safecastFetcherInterval = flag.Duration("safecast-fetcher-interval", 5*time.Minute, "How often to poll api.safecast.org for new approved imports")
 var safecastFetcherBatchSize = flag.Int("safecast-fetcher-batch-size", 10, "Maximum number of files to import per polling cycle (0 = unlimited)")
+var classifyAirborne = flag.Bool("classify-airborne", false, "Flag new measurements by height above ground for the airplane filter (PostgreSQL only)")
 var safecastFetcherStartDate = flag.String("safecast-fetcher-start-date", "", "Only import files uploaded after this date (YYYY-MM-DD format, empty = no filter)")
 var safecastFetcherBackfill = flag.Bool("safecast-fetcher-backfill", false, "Backfill mode: import all matching records from start-date, ignoring what's already in database")
 var safecastFetcherNewestFirst = flag.Bool("safecast-fetcher-newest-first", false, "Fetch newest imports first instead of oldest first")
@@ -640,6 +642,18 @@ func main() {
 		ctxRT, cancelRT := context.WithCancel(context.Background())
 		defer cancelRT()
 		safecastrealtime.Start(ctxRT, db, *dbType, log.Printf)
+	}
+
+	if *classifyAirborne && *dbType == "pgx" {
+		go func() {
+			terrain := airborne.NewTerrain()
+			for {
+				if _, err := airborne.Run(context.Background(), db.DB, terrain, airborne.Options{Logf: log.Printf}); err != nil {
+					log.Printf("airborne: %v", err)
+				}
+				time.Sleep(5 * time.Minute)
+			}
+		}()
 	}
 
 	if *safecastFetcherEnabled {

@@ -12,20 +12,21 @@ type Marker struct {
 	Speed       float64 `json:"speed"`                 // Speed of the measurement point
 	TrackID     string  `json:"trackID"`               // Identifier of the track
 	Altitude    float64 `json:"altitude,omitempty"`    // Elevation in metres above sea level when provided
+	Airborne    *bool   `json:"airborne,omitempty"`    // Height-rule override; nil means the speed filter decides
 	Detector    string  `json:"detector,omitempty"`    // Detector model or type recorded for the point
 	Radiation   string  `json:"radiation,omitempty"`   // Radiation channels captured (alpha, beta, gamma)
 	Temperature float64 `json:"temperature,omitempty"` // Ambient temperature in Celsius when present
 	Humidity    float64 `json:"humidity,omitempty"`    // Relative humidity percentage when available
 	// Live metadata is kept optional so historical markers remain lightweight.
-	DeviceID         string             `json:"deviceID,omitempty"`   // Safecast device identifier for realtime markers
-	DeviceName       string             `json:"deviceName,omitempty"` // Human readable device title when provided
-	Transport        string             `json:"transport,omitempty"`  // Transport hint such as walk, car or bike
-	Tube             string             `json:"tube,omitempty"`       // Detector tube description advertised by the feed
-	Country          string             `json:"country,omitempty"`    // Coarse country hint derived from Safecast payload
-	LiveExtra        map[string]float64 `json:"liveExtra,omitempty"`  // Additional numeric metrics (temperature, humidity, ...)
-	AltitudeValid    bool               `json:"-"`                    // Tracks whether altitude was explicitly supplied so exporters can omit empty fields.
-	TemperatureValid bool               `json:"-"`                    // Marks that temperature was present in the source payload instead of default zero values.
-	HumidityValid    bool               `json:"-"`                    // Signals that humidity existed; keeps downstream encoders from inventing placeholders.
+	DeviceID         string             `json:"deviceID,omitempty"`    // Safecast device identifier for realtime markers
+	DeviceName       string             `json:"deviceName,omitempty"`  // Human readable device title when provided
+	Transport        string             `json:"transport,omitempty"`   // Transport hint such as walk, car or bike
+	Tube             string             `json:"tube,omitempty"`        // Detector tube description advertised by the feed
+	Country          string             `json:"country,omitempty"`     // Coarse country hint derived from Safecast payload
+	LiveExtra        map[string]float64 `json:"liveExtra,omitempty"`   // Additional numeric metrics (temperature, humidity, ...)
+	AltitudeValid    bool               `json:"-"`                     // Tracks whether altitude was explicitly supplied so exporters can omit empty fields.
+	TemperatureValid bool               `json:"-"`                     // Marks that temperature was present in the source payload instead of default zero values.
+	HumidityValid    bool               `json:"-"`                     // Signals that humidity existed; keeps downstream encoders from inventing placeholders.
 	HasSpectrum      bool               `json:"hasSpectrum,omitempty"` // Indicates if this marker has associated spectral data
 }
 
@@ -88,18 +89,18 @@ type EnergyCalibration struct {
 // Spectral data provides detailed information about the energy distribution of detected
 // gamma rays, enabling isotope identification and more precise radiation analysis.
 type Spectrum struct {
-	ID            int64              `json:"id"`                  // Unique identifier for the spectrum
-	MarkerID      int64              `json:"markerID"`            // Foreign key linking to the associated marker
-	Channels      []int              `json:"channels"`            // Array of counts per energy channel (typically 1024 channels)
-	ChannelCount  int                `json:"channelCount"`        // Number of channels in the spectrum
-	EnergyMinKeV  float64            `json:"energyMinKeV"`        // Minimum energy in keV (typically 0)
-	EnergyMaxKeV  float64            `json:"energyMaxKeV"`        // Maximum energy in keV (typically 3000)
-	LiveTimeSec   float64            `json:"liveTimeSec"`         // Live time - actual measurement duration excluding dead time
-	RealTimeSec   float64            `json:"realTimeSec"`         // Real time - total elapsed time including dead time
-	DeviceModel   string             `json:"deviceModel"`         // Detector model (e.g., "RadiaCode-102", "AtomFast")
-	Calibration   *EnergyCalibration `json:"calibration"`         // Energy calibration coefficients for channel-to-energy conversion
-	SourceFormat  string             `json:"sourceFormat"`        // Original file format ("rctrk", "n42", etc.)
-	Filename      string             `json:"filename,omitempty"`  // Original uploaded filename
-	RawData       []byte             `json:"-"`                   // Original spectrum file bytes for re-export
-	CreatedAt     int64              `json:"createdAt,omitempty"` // Timestamp when spectrum was stored
+	ID           int64              `json:"id"`                  // Unique identifier for the spectrum
+	MarkerID     int64              `json:"markerID"`            // Foreign key linking to the associated marker
+	Channels     []int              `json:"channels"`            // Array of counts per energy channel (typically 1024 channels)
+	ChannelCount int                `json:"channelCount"`        // Number of channels in the spectrum
+	EnergyMinKeV float64            `json:"energyMinKeV"`        // Minimum energy in keV (typically 0)
+	EnergyMaxKeV float64            `json:"energyMaxKeV"`        // Maximum energy in keV (typically 3000)
+	LiveTimeSec  float64            `json:"liveTimeSec"`         // Live time - actual measurement duration excluding dead time
+	RealTimeSec  float64            `json:"realTimeSec"`         // Real time - total elapsed time including dead time
+	DeviceModel  string             `json:"deviceModel"`         // Detector model (e.g., "RadiaCode-102", "AtomFast")
+	Calibration  *EnergyCalibration `json:"calibration"`         // Energy calibration coefficients for channel-to-energy conversion
+	SourceFormat string             `json:"sourceFormat"`        // Original file format ("rctrk", "n42", etc.)
+	Filename     string             `json:"filename,omitempty"`  // Original uploaded filename
+	RawData      []byte             `json:"-"`                   // Original spectrum file bytes for re-export
+	CreatedAt    int64              `json:"createdAt,omitempty"` // Timestamp when spectrum was stored
 }

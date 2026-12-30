@@ -21,7 +21,7 @@ func TestPyramidQueryPGXFlagsAndSQL(t *testing.T) {
 		"MAX(doserate)",
 		"COUNT(*)",
 		"GROUP BY 1, 2",
-		"((speed >= 0 AND speed < $4) OR speed IS NULL)",
+		"(airborne = FALSE OR (airborne IS NULL AND (speed < $4 OR speed IS NULL)))",
 	} {
 		if !bytes.Contains([]byte(q), []byte(want)) {
 			t.Fatalf("pyramidQueryPGX missing %q:\n%s", want, q)
