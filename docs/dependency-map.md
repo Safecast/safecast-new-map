@@ -29,7 +29,7 @@ flowchart TD
   Bin --> SMTP[Gmail SMTP]
 
   Browser2([Browser page]) --> Tiles[OSM tiles / Google tiles]
-  Browser2 --> CDN[unpkg + jsDelivr:<br/>Leaflet.markercluster, Chart.js,<br/>zoom plugin, hammerjs, sortablejs]
+  Browser2 --> CDN[unpkg + jsDelivr:<br/>Chart.js,<br/>zoom plugin, hammerjs, sortablejs]
 
   GH[GitHub + Codeberg mirror] -.manual build/rsync via SSH.-> Bin
   classDef n fill:#eef,stroke:#88a
